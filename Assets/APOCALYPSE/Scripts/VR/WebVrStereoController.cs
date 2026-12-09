@@ -26,6 +26,8 @@ namespace Apocalypse.VR
     public class WebVrStereoController : MonoBehaviour
     {
         private static WebVrStereoController _instance;
+        public static WebVrStereoController Instance => _instance;
+        public bool VrEnabled => _vrEnabled;
 
         public static bool IsVrActive => _instance != null && _instance._vrEnabled;
         public static bool IsVrFiring => _instance != null && _instance._vrEnabled && (_instance._vrFireHeld || Time.time < _instance._vrFirePulseUntil);
@@ -87,12 +89,21 @@ namespace Apocalypse.VR
             BuildVrOverlay();
 
 #if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
-            // Native Smartphone App: ALWAYS boot straight into VR Stereo (Normal & Circular modes only!)
+            // Native Smartphone App: ALWAYS boot straight into VR Stereo + 60 FPS smooth optimization!
+            Application.targetFrameRate = 60;
+            QualitySettings.vSyncCount = 0;
+            QualitySettings.shadowDistance = 24f;
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+            {
+                urp.renderScale = 0.85f;
+                urp.msaaSampleCount = 1;
+            }
             Screen.orientation = ScreenOrientation.LandscapeLeft;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             EnableNativeGyro();
             SetVrEnabled(true);
-            if (_mobileControlsBar != null) _mobileControlsBar.SetActive(true);
+            UpdateMobileControlsVisibility(SceneManager.GetActiveScene().name);
+            ConvertMainMenuCanvasToStereoWorldSpace();
 #endif
         }
 
@@ -108,7 +119,67 @@ namespace Apocalypse.VR
             _rightEyeCam = null;
             _playerLook = null;
             if (_vrEnabled)
+            {
                 ApplyStereo();
+                ConvertMainMenuCanvasToStereoWorldSpace();
+            }
+            UpdateMobileControlsVisibility(s.name);
+        }
+
+        private void UpdateMobileControlsVisibility(string sceneName)
+        {
+            // Hide "VISTA: NORMAL / CENTRAR 360° / COMPARTIR QR" while playing — ONLY show in Main Menu!
+            if (_mobileControlsBar == null) return;
+#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
+            bool isMenu = string.Equals(sceneName, "MainMenu", System.StringComparison.OrdinalIgnoreCase);
+            _mobileControlsBar.SetActive(_vrEnabled && isMenu);
+#else
+            _mobileControlsBar.SetActive(false);
+#endif
+        }
+
+        private Canvas _menuWorldCanvas;
+        private Button[] _menuButtons;
+        private Button _menuGazedBtn;
+        private float _menuGazeTimer;
+
+        /// <summary>
+        /// Converts the MainMenu ScreenSpaceOverlay Canvas into a WorldSpace stereoscopic VR Canvas
+        /// positioned directly in front of the player camera so it is 100% centered in BOTH eyes!
+        /// </summary>
+        private void ConvertMainMenuCanvasToStereoWorldSpace()
+        {
+            _menuWorldCanvas = null;
+            _menuButtons = null;
+            if (!string.Equals(SceneManager.GetActiveScene().name, "MainMenu", System.StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var cam = Camera.main;
+            if (cam == null) return;
+
+            var menuCtrl = FindAnyObjectByType<Apocalypse.UI.MainMenuController>();
+            if (menuCtrl == null) return;
+
+            var canvas = menuCtrl.GetComponentInParent<Canvas>() ?? FindAnyObjectByType<Canvas>();
+            if (canvas == null || canvas == _vrOverlayCanvas) return;
+
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvas.worldCamera = cam;
+            var rt = canvas.GetComponent<RectTransform>();
+            rt.sizeDelta = new Vector2(960f, 640f);
+            rt.localScale = Vector3.one * 0.0022f;
+            rt.position = cam.transform.position + Vector3.forward * 2.35f;
+            rt.rotation = Quaternion.identity;
+
+            // Hide overlapping Bluetooth warning banner in VR menu for clean presentation
+            foreach (var txt in canvas.GetComponentsInChildren<Text>(true))
+            {
+                if (txt.text != null && txt.text.Contains("Bluetooth"))
+                    txt.transform.parent.gameObject.SetActive(false);
+            }
+
+            _menuWorldCanvas = canvas;
+            _menuButtons = canvas.GetComponentsInChildren<Button>(true);
         }
 
         private void EnableNativeGyro()
@@ -397,6 +468,67 @@ namespace Apocalypse.VR
             Color retCol = _aimingAtZombie ? new Color(1f, 0.18f, 0.12f, 1f) : new Color(1f, 0.88f, 0.28f, 0.92f);
             if (_leftReticle != null) _leftReticle.color = retCol;
             if (_rightReticle != null) _rightReticle.color = retCol;
+
+            // Keep WorldSpace Main Menu comfortably centered at eye level in BOTH eyes + Gaze/Tap click!
+            UpdateStereoMainMenu();
+        }
+
+        private void UpdateStereoMainMenu()
+        {
+            if (_menuWorldCanvas == null || _mainCam == null) return;
+            var rt = _menuWorldCanvas.GetComponent<RectTransform>();
+            Vector3 horizFwd = _mainCam.transform.forward;
+            horizFwd.y = 0f;
+            if (horizFwd.sqrMagnitude < 0.001f) horizFwd = Vector3.forward;
+            horizFwd.Normalize();
+
+            // Gently follow horizontal yaw so menu stays centered in front of the player's eyes
+            Vector3 targetPos = _mainCam.transform.position + horizFwd * 2.35f;
+            rt.position = Vector3.Lerp(rt.position, targetPos, 3.5f * Time.unscaledDeltaTime);
+            rt.rotation = Quaternion.Slerp(rt.rotation, Quaternion.LookRotation(horizFwd, Vector3.up), 4.5f * Time.unscaledDeltaTime);
+
+            if (_menuButtons == null) return;
+            Button hovered = null;
+            var ray = new Ray(_mainCam.transform.position, _mainCam.transform.forward);
+            for (int i = 0; i < _menuButtons.Length; i++)
+            {
+                var btn = _menuButtons[i];
+                if (btn == null || !btn.gameObject.activeInHierarchy || !btn.interactable) continue;
+                var brt = btn.GetComponent<RectTransform>();
+                var plane = new Plane(-brt.forward, brt.position);
+                if (plane.Raycast(ray, out float enter) && enter > 0.2f && enter < 6f)
+                {
+                    Vector3 local = brt.InverseTransformPoint(ray.GetPoint(enter));
+                    if (brt.rect.Contains(new Vector2(local.x, local.y)))
+                    {
+                        hovered = btn;
+                        break;
+                    }
+                }
+            }
+
+            if (hovered != null)
+            {
+                if (_leftReticle != null) _leftReticle.color = new Color(0.28f, 1f, 0.45f, 1f);
+                if (_rightReticle != null) _rightReticle.color = new Color(0.28f, 1f, 0.45f, 1f);
+
+                if (_menuGazedBtn == hovered) _menuGazeTimer += Time.unscaledDeltaTime;
+                else { _menuGazedBtn = hovered; _menuGazeTimer = 0f; }
+
+                var touch = Touchscreen.current;
+                bool tapped = touch != null && touch.primaryTouch.press.wasPressedThisFrame
+                    && touch.primaryTouch.position.ReadValue().y > Screen.height * 0.16f;
+                if (_menuGazeTimer >= 1.25f || tapped)
+                {
+                    _menuGazeTimer = 0f;
+                    hovered.onClick.Invoke();
+                }
+            }
+            else
+            {
+                _menuGazedBtn = null;
+                _menuGazeTimer = 0f;
+            }
         }
 
         private void ApplyShapeOverlay()
@@ -464,20 +596,28 @@ namespace Apocalypse.VR
             rt.anchorMin = new Vector2(0.5f, 0f);
             rt.anchorMax = new Vector2(0.5f, 0f);
             rt.pivot = new Vector2(0.5f, 0f);
-            rt.anchoredPosition = new Vector2(0f, 14f);
-            rt.sizeDelta = new Vector2(310f, 38f);
+            rt.anchoredPosition = new Vector2(0f, 12f);
+            rt.sizeDelta = new Vector2(490f, 40f);
 
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
             // Shape toggle button (VR NORMAL / VR CIRCULAR)
             _mobileShapeBtnText = CreateMiniButton(_mobileControlsBar.transform, "BtnVrShape", "VISTA: NORMAL",
-                new Vector2(-78f, 0f), new Vector2(148f, 34f), font, ToggleVrShape);
+                new Vector2(-162f, 0f), new Vector2(150f, 36f), font, ToggleVrShape);
 
             // Recenter button
             CreateMiniButton(_mobileControlsBar.transform, "BtnVrRecenter", "CENTRAR 360°",
-                new Vector2(78f, 0f), new Vector2(142f, 34f), font, RecenterVr);
+                new Vector2(0f, 0f), new Vector2(148f, 36f), font, RecenterVr);
 
-            // Hidden on WebGL (vr.html provides its own crisp top bar); shown on native Android/iOS app!
+            // Real-Time QR Screen Share Scanner button
+            CreateMiniButton(_mobileControlsBar.transform, "BtnQrShare", "COMPARTIR QR",
+                new Vector2(162f, 0f), new Vector2(152f, 36f), font, () =>
+                {
+                    if (VrLiveStreamManager.Instance != null)
+                        VrLiveStreamManager.Instance.OpenQrScanner();
+                });
+
+            // Shown ONLY in Main Menu on native Android/iOS app (automatically hidden while playing!)
             _mobileControlsBar.SetActive(false);
         }
 

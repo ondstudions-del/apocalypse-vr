@@ -28,8 +28,7 @@ namespace Apocalypse.VR
         {
             bool vr = ShouldUseVr();
             look?.SetVrMode(vr);
-            if (crosshairWorld == null)
-                CreateWorldCrosshair();
+            // WebVrStereoController already renders crisp per-eye stereo reticles — no SphereCollider primitive needed!
         }
 
         private void Update()

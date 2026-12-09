@@ -52,7 +52,7 @@ namespace Apocalypse.EditorTools
                 },
                 locationPathName = apk,
                 target = BuildTarget.Android,
-                options = BuildOptions.Development
+                options = BuildOptions.None
             };
 
             var report = BuildPipeline.BuildPlayer(opts);

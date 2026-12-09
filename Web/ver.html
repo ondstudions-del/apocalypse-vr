@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>APOCALYPSE VR — Ver Jugador en Tiempo Real (QR)</title>
+  <link rel="icon" type="image/png" href="favicon.png?v=069" />
+  <style>
+    :root{color-scheme:dark;}
+    *{box-sizing:border-box;margin:0;padding:0;}
+    body{
+      min-height:100vh;background:#08080c;color:#f3efe6;
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;
+    }
+    #topbar{
+      position:fixed;top:0;left:0;right:0;height:52px;padding:0 16px;
+      background:rgba(10,10,14,.92);border-bottom:1px solid rgba(255,255,255,.08);
+      display:flex;align-items:center;justify-content:space-between;z-index:20;
+    }
+    .brand{font-weight:800;letter-spacing:.08em;color:#e53935;text-decoration:none;}
+    .top-actions{display:flex;gap:8px;align-items:center;}
+    .pill{
+      padding:6px 12px;border-radius:8px;font-size:.82rem;font-weight:700;border:1px solid rgba(255,255,255,.15);
+      background:#161722;color:#f3efe6;cursor:pointer;text-decoration:none;
+    }
+    .pill.live{background:#b71c1c;border-color:#ff5252;display:none;align-items:center;gap:6px;}
+    .dot{width:8px;height:8px;border-radius:50%;background:#fff;animation:blink 1s infinite;}
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+
+    #setup-card{
+      margin-top:40px;max-width:520px;width:100%;text-align:center;
+      background:#11121a;border:1px solid rgba(229,57,53,.35);border-radius:18px;padding:28px 22px;
+      box-shadow:0 20px 60px rgba(0,0,0,.6);
+    }
+    h1{font-size:1.55rem;letter-spacing:.06em;color:#ff453a;margin-bottom:8px;}
+    p.sub{font-size:.94rem;color:#b8b5ad;line-height:1.45;margin-bottom:18px;}
+    #qr-box{
+      display:inline-flex;padding:16px;background:#fff;border-radius:14px;
+      box-shadow:0 10px 30px rgba(0,0,0,.45);margin-bottom:16px;
+    }
+    #qr-img{width:240px;height:240px;display:block;image-rendering:pixelated;}
+    .code-row{
+      display:inline-block;padding:8px 20px;border-radius:10px;background:#1a1c28;
+      border:1px solid rgba(255,255,255,.12);font-size:1.4rem;font-weight:800;letter-spacing:.22em;color:#ffd54f;
+      margin-bottom:14px;
+    }
+    .steps{text-align:left;font-size:.86rem;color:#c9c5bc;line-height:1.65;background:#0c0d13;padding:12px 16px;border-radius:10px;}
+    .steps b{color:#fff;}
+    #wait-status{margin-top:14px;font-size:.86rem;color:#ffab91;font-weight:600;}
+
+    #viewer-wrap{
+      display:none;position:fixed;inset:52px 0 0 0;background:#000;
+      align-items:center;justify-content:center;flex-direction:column;
+    }
+    #live-frame{
+      max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;background:#000;
+    }
+    #fps-badge{
+      position:fixed;bottom:14px;right:16px;background:rgba(0,0,0,.72);color:#d7f5dc;
+      padding:5px 10px;border-radius:8px;font-size:.78rem;font-weight:700;z-index:25;display:none;
+    }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <a class="brand" href="index.html?v=069">APOCALYPSE VR · EN VIVO</a>
+    <div class="top-actions">
+      <span id="live-pill" class="pill live"><span class="dot"></span>EN VIVO</span>
+      <button id="fs-btn" class="pill" style="display:none">Pantalla Completa</button>
+      <button id="new-room-btn" class="pill">Nuevo QR</button>
+      <a class="pill" href="index.html?v=069">Inicio</a>
+    </div>
+  </div>
+
+  <div id="setup-card">
+    <h1>COMPARTIR PANTALLA VR</h1>
+    <p class="sub">Escanea este código QR desde la app <b>APOCALYPSE VR</b> en Android para ver en tiempo real exactamente lo que está viendo el jugador.</p>
+    <div id="qr-box">
+      <img id="qr-img" alt="Código QR de sala en vivo" />
+    </div>
+    <div>
+      <div class="code-row" id="room-code">------</div>
+    </div>
+    <div class="steps">
+      1. Abre <b>APOCALYPSE VR</b> en tu celular Android.<br/>
+      2. En el menú, toca <b>COMPARTIR QR</b>.<br/>
+      3. Apunta la cámara a este QR (o escribe el código de arriba).<br/>
+      4. ¡Listo! Esta pantalla mostrará la vista del jugador en tiempo real.
+    </div>
+    <div id="wait-status">Esperando conexión del jugador VR…</div>
+  </div>
+
+  <div id="viewer-wrap">
+    <img id="live-frame" alt="Vista en vivo del jugador VR" />
+  </div>
+  <div id="fps-badge">0 FPS</div>
+
+  <script>
+    const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    function genRoom() {
+      let s = "";
+      for (let i = 0; i < 6; i++) s += CHARS[Math.floor(Math.random() * CHARS.length)];
+      return s;
+    }
+
+    const params = new URLSearchParams(location.search);
+    let room = (params.get("room") || genRoom()).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+    if (room.length < 4) room = genRoom();
+
+    const roomEl = document.getElementById("room-code");
+    const qrImg = document.getElementById("qr-img");
+    const setupCard = document.getElementById("setup-card");
+    const viewerWrap = document.getElementById("viewer-wrap");
+    const liveFrame = document.getElementById("live-frame");
+    const livePill = document.getElementById("live-pill");
+    const fsBtn = document.getElementById("fs-btn");
+    const fpsBadge = document.getElementById("fps-badge");
+    const waitStatus = document.getElementById("wait-status");
+
+    function setRoom(code) {
+      room = code;
+      roomEl.textContent = room;
+      const streamUrl = `https://apocalypse.ond-s.com/stream.php?room=${room}`;
+      // High-contrast QR rendered cleanly via standard QR image endpoint
+      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=8&data=${encodeURIComponent(streamUrl)}`;
+      history.replaceState(null, "", `?room=${room}`);
+    }
+    setRoom(room);
+
+    document.getElementById("new-room-btn").addEventListener("click", () => {
+      connected = false;
+      viewerWrap.style.display = "none";
+      setupCard.style.display = "block";
+      livePill.style.display = "none";
+      fsBtn.style.display = "none";
+      fpsBadge.style.display = "none";
+      waitStatus.textContent = "Esperando conexión del jugador VR…";
+      setRoom(genRoom());
+    });
+
+    fsBtn.addEventListener("click", () => {
+      if (!document.fullscreenElement) viewerWrap.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+
+    let connected = false;
+    let framesThisSec = 0;
+    let lastFpsTick = performance.now();
+    let prevObjectUrl = null;
+
+    async function pollLoop() {
+      while (true) {
+        try {
+          const res = await fetch(`stream.php?room=${encodeURIComponent(room)}&t=${Date.now()}`, { cache: "no-store" });
+          if (res.status === 200) {
+            const blob = await res.blob();
+            if (blob.size > 100) {
+              const url = URL.createObjectURL(blob);
+              liveFrame.src = url;
+              if (prevObjectUrl) URL.revokeObjectURL(prevObjectUrl);
+              prevObjectUrl = url;
+
+              if (!connected) {
+                connected = true;
+                setupCard.style.display = "none";
+                viewerWrap.style.display = "flex";
+                livePill.style.display = "inline-flex";
+                fsBtn.style.display = "inline-block";
+                fpsBadge.style.display = "block";
+              }
+              framesThisSec++;
+              const now = performance.now();
+              if (now - lastFpsTick >= 1000) {
+                fpsBadge.textContent = `SALA ${room} · ${framesThisSec} FPS`;
+                framesThisSec = 0;
+                lastFpsTick = now;
+              }
+              await new Promise(r => setTimeout(r, 65));
+              continue;
+            }
+          }
+        } catch (e) {}
+        await new Promise(r => setTimeout(r, connected ? 220 : 650));
+      }
+    }
+    pollLoop();
+  </script>
+</body>
+</html>
