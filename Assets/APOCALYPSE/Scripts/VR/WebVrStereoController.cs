@@ -183,14 +183,31 @@ namespace Apocalypse.VR
             _menuButtons = canvas.GetComponentsInChildren<Button>(true);
         }
 
+        private AttitudeSensor _activeAttitude;
+
         private void EnableNativeGyro()
         {
-            // SAFE New Input System AttitudeSensor (NEVER touches legacy UnityEngine.Input.gyro which crashes on activeInputHandler=1!)
+            // SAFE New Input System AttitudeSensor:
+            // Prefer AndroidGameRotationVector (zero magnetometer/Cardboard-magnet drift!) over generic AttitudeSensor.
             try
             {
-                if (AttitudeSensor.current != null)
+                AttitudeSensor gameRot = null;
+                AttitudeSensor fallback = AttitudeSensor.current;
+                foreach (var dev in InputSystem.devices)
                 {
-                    InputSystem.EnableDevice(AttitudeSensor.current);
+                    if (dev is AttitudeSensor sensor)
+                    {
+                        InputSystem.EnableDevice(sensor);
+                        if (sensor.layout != null && sensor.layout.Contains("GameRotationVector"))
+                            gameRot = sensor;
+                        else if (fallback == null)
+                            fallback = sensor;
+                    }
+                }
+                _activeAttitude = gameRot ?? fallback;
+                if (_activeAttitude != null)
+                {
+                    InputSystem.EnableDevice(_activeAttitude);
                     _usingNativeGyro = true;
                 }
             }
@@ -407,20 +424,29 @@ namespace Apocalypse.VR
                 // WebGL vr.html 3D quaternion (already screen-compensated)
                 targetRot = Quaternion.Euler(0f, _touchYaw, 0f) * (_yawOffset * _webQuat) * Quaternion.Euler(_touchPitch, 0f, 0f);
             }
-            else if (_usingNativeGyro && AttitudeSensor.current != null && AttitudeSensor.current.enabled)
+            else if (_usingNativeGyro)
             {
-                // Native Android/iOS AttitudeSensor (ENU right-handed) -> Unity World (East=+X, Up=+Y, North=+Z)
-                // Properly compensated for LandscapeLeft / LandscapeRight / Portrait so UP=UP, DOWN=DOWN, 360° NEVER flips!
-                Quaternion g = AttitudeSensor.current.attitude.ReadValue();
+                var sensor = (_activeAttitude != null && _activeAttitude.enabled) ? _activeAttitude : AttitudeSensor.current;
+                if (sensor != null && !sensor.enabled)
+                    InputSystem.EnableDevice(sensor);
+
+                Quaternion g = sensor != null ? sensor.attitude.ReadValue() : Quaternion.identity;
                 if (g.x * g.x + g.y * g.y + g.z * g.z + g.w * g.w > 0.001f)
                 {
-                    Vector3 phoneUp = Screen.orientation == ScreenOrientation.LandscapeRight
-                        ? Vector3.left
-                        : (Screen.orientation == ScreenOrientation.Portrait ? Vector3.up : Vector3.right);
+                    // Unity InputSystem's CompensateRotationProcessor ALREADY rotates AttitudeSensor for Screen.orientation!
+                    // So in compensated space: Vector3.up = top of horizontal screen, Vector3.back = rear camera forward!
+                    Vector3 phoneUp = Vector3.up;
+                    if (!InputSystem.settings.compensateForScreenOrientation)
+                    {
+                        phoneUp = Screen.orientation == ScreenOrientation.LandscapeRight
+                            ? Vector3.left
+                            : (Screen.orientation == ScreenOrientation.Portrait ? Vector3.up : Vector3.right);
+                    }
 
-                    Vector3 enuFwd = g * Vector3.back; // -Z of phone = rear camera facing forward
-                    Vector3 enuUp = g * phoneUp;       // top of screen in current orientation
+                    Vector3 enuFwd = g * Vector3.back; // -Z = rear camera looking forward at the world
+                    Vector3 enuUp = g * phoneUp;       // +Y = top of the screen
 
+                    // Map Android ENU (East=X, North=Y, Up=Z) -> Unity World (East=X, Up=Y, North=Z)
                     Vector3 unityFwd = new Vector3(enuFwd.x, enuFwd.z, enuFwd.y);
                     Vector3 unityUp = new Vector3(enuUp.x, enuUp.z, enuUp.y);
 
@@ -454,25 +480,19 @@ namespace Apocalypse.VR
                 targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
             }
 
-            // Pure quaternion yaw/pitch split:
-            // - ZERO Euler gimbal lock (can look straight UP, straight DOWN, and full 360° with ZERO flipping!)
+            // Pure quaternion yaw/head application:
+            // - ZERO Euler gimbal lock (look straight UP at sky, DOWN at ground, and full 360° with ZERO flipping!)
             // - ZERO Slerp lag (instant 1:1 head + player + rifle tracking!)
             Vector3 worldFwd = targetRot * Vector3.forward;
             Vector3 horizFwd = new Vector3(worldFwd.x, 0f, worldFwd.z);
             if (horizFwd.sqrMagnitude > 0.0004f)
                 _lastYawRot = Quaternion.LookRotation(horizFwd.normalized, Vector3.up);
 
-            Quaternion localHeadRot = Quaternion.Inverse(_lastYawRot) * targetRot;
-
             if (_playerLook != null)
-            {
                 _playerLook.transform.rotation = _lastYawRot;
-                _mainCam.transform.localRotation = localHeadRot;
-            }
-            else
-            {
-                _mainCam.transform.rotation = targetRot;
-            }
+
+            // Set WORLD rotation directly on camera so no parent transform can ever offset or block up/down aim!
+            _mainCam.transform.rotation = targetRot;
 
             if (_rightEyeCam != null)
             {

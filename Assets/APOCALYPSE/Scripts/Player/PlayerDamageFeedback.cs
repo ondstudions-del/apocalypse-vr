@@ -86,6 +86,15 @@ namespace Apocalypse.Player
                 UpdateDirectionalArrow();
             }
 
+            // Never hijack camera rotation in VR mode (keeps 1:1 head tracking rock-solid!)
+            bool isVr = VR.WebVrStereoController.Instance != null && VR.WebVrStereoController.Instance.VrEnabled;
+            if (isVr)
+            {
+                _shakeTimer = 0f;
+                _hasBaseRot = false;
+                return;
+            }
+
             if (_shakeTimer > 0f)
             {
                 _shakeTimer -= Time.deltaTime;
