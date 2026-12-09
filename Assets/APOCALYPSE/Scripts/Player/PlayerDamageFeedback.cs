@@ -120,6 +120,39 @@ namespace Apocalypse.Player
             }
         }
 
+        private void LateUpdate()
+        {
+            if (_canvas == null) return;
+            var vr = VR.WebVrStereoController.Instance;
+            bool vrOn = vr != null && vr.VrEnabled;
+            var cam = Camera.main;
+
+            if (vrOn && cam != null)
+            {
+                // Head-locked WorldSpace Damage Overlay -> red blood vignette & directional attack chevron
+                // render cleanly inside BOTH eyes, automatically adapted to VR Normal AND VR Circular (Redondo)!
+                if (_canvas.renderMode != RenderMode.WorldSpace)
+                {
+                    _canvas.renderMode = RenderMode.WorldSpace;
+                    _canvas.worldCamera = cam;
+                }
+                var rt = _canvas.GetComponent<RectTransform>();
+                rt.sizeDelta = new Vector2(1280f, 720f);
+
+                bool circular = vr.IsCircularShape;
+                float dist = circular ? 0.47f : 0.44f;
+                float scale = circular ? 0.00030f : 0.00040f;
+                rt.localScale = Vector3.one * scale;
+                rt.position = cam.transform.position + cam.transform.forward * dist;
+                rt.rotation = cam.transform.rotation;
+            }
+            else if (_canvas.renderMode != RenderMode.ScreenSpaceOverlay)
+            {
+                _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                _canvas.sortingOrder = 95;
+            }
+        }
+
         private void UpdateDirectionalArrow()
         {
             if (_dirPivot == null || _dirArrow == null) return;

@@ -28,6 +28,7 @@ namespace Apocalypse.VR
         private static WebVrStereoController _instance;
         public static WebVrStereoController Instance => _instance;
         public bool VrEnabled => _vrEnabled;
+        public bool IsCircularShape => _shape == VrViewShape.Circular;
 
         public static bool IsVrActive => _instance != null && _instance._vrEnabled;
         public static bool IsVrFiring => _instance != null && _instance._vrEnabled && (_instance._vrFireHeld || Time.time < _instance._vrFirePulseUntil);
@@ -341,6 +342,7 @@ namespace Apocalypse.VR
             // Left eye viewport (0..0.5)
             _mainCam.rect = new Rect(0f, 0f, 0.5f, 1f);
             _mainCam.fieldOfView = 78f;
+            _mainCam.nearClipPlane = 0.08f;
 
             if (_rightEyeCam == null)
             {
@@ -352,6 +354,7 @@ namespace Apocalypse.VR
                 _rightEyeCam = rightGo.AddComponent<Camera>();
                 _rightEyeCam.CopyFrom(_mainCam);
                 _rightEyeCam.rect = new Rect(0.5f, 0f, 0.5f, 1f);
+                _rightEyeCam.nearClipPlane = 0.08f;
                 _rightEyeCam.depth = _mainCam.depth + 0.1f;
 
                 var mainUrp = _mainCam.GetComponent<UniversalAdditionalCameraData>();

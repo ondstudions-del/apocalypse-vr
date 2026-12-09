@@ -44,6 +44,9 @@ namespace Apocalypse.UI
         private Text _bannerSub;
         private float _bannerHoldUntil;
 
+        // Low-HP heartbeat border & full-heal flash (visible in both eyes in VR Normal & Circular!)
+        private Image _statusVignette;
+
         private Font _font;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -243,9 +246,61 @@ namespace Apocalypse.UI
                 _hpGlow.color = g;
             }
 
+            // Low-HP crimson heartbeat pulse / emerald wave-clear heal flash (visible in BOTH eyes in VR!)
+            if (_statusVignette != null)
+            {
+                if (_healFlash > 0.01f)
+                {
+                    _statusVignette.color = new Color(0.15f, 0.92f, 0.42f, _healFlash * 0.32f);
+                }
+                else if (ratio <= 0.35f)
+                {
+                    float severity = Mathf.InverseLerp(0.35f, 0.05f, ratio);
+                    float pulse = 0.45f + 0.55f * Mathf.Sin(Time.time * (5.5f + severity * 5f));
+                    _statusVignette.color = new Color(0.75f, 0.02f, 0.02f, severity * pulse * 0.42f);
+                }
+                else
+                {
+                    _statusVignette.color = Color.clear;
+                }
+            }
+
             // Fade center round banner cleanly after hold time
             if (_bannerGroup != null && _bannerGroup.alpha > 0f && Time.time > _bannerHoldUntil)
                 _bannerGroup.alpha = Mathf.MoveTowards(_bannerGroup.alpha, 0f, 1.2f * Time.deltaTime);
+        }
+
+        private void LateUpdate()
+        {
+            if (_canvas == null || _root == null || !_root.activeSelf) return;
+            var vr = VR.WebVrStereoController.Instance;
+            bool vrOn = vr != null && vr.VrEnabled;
+            var cam = Camera.main;
+
+            if (vrOn && cam != null)
+            {
+                // Head-locked WorldSpace VR HUD -> renders identically in BOTH eyes with ZERO split-screen cutoff!
+                // Automatically adapts scale & distance for VR NORMAL vs VR CIRCULAR (Redondo)!
+                if (_canvas.renderMode != RenderMode.WorldSpace)
+                {
+                    _canvas.renderMode = RenderMode.WorldSpace;
+                    _canvas.worldCamera = cam;
+                }
+                var rt = _canvas.GetComponent<RectTransform>();
+                rt.sizeDelta = new Vector2(1280f, 720f);
+
+                bool circular = vr.IsCircularShape;
+                float dist = circular ? 0.49f : 0.46f;
+                float scale = circular ? 0.000285f : 0.00038f;
+                rt.localScale = Vector3.one * scale;
+                rt.position = cam.transform.position + cam.transform.forward * dist;
+                rt.rotation = cam.transform.rotation;
+            }
+            else if (_canvas.renderMode != RenderMode.ScreenSpaceOverlay)
+            {
+                _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                _canvas.sortingOrder = 60;
+            }
         }
 
         private static Color GetHealthColor(float ratio)
@@ -275,6 +330,34 @@ namespace Apocalypse.UI
             rootRt.offsetMax = Vector2.zero;
 
             var whiteSprite = CreateSolidSprite();
+
+            // 0) FULL-EYE LOW-HP HEARTBEAT & HEAL VIGNETTE (adapts to VR Normal & Circular!)
+            var vigGo = new GameObject("StatusVignette");
+            vigGo.transform.SetParent(_root.transform, false);
+            var vigRt = vigGo.AddComponent<RectTransform>();
+            vigRt.anchorMin = Vector2.zero;
+            vigRt.anchorMax = Vector2.one;
+            vigRt.offsetMin = Vector2.zero;
+            vigRt.offsetMax = Vector2.zero;
+            _statusVignette = vigGo.AddComponent<Image>();
+            _statusVignette.raycastTarget = false;
+            _statusVignette.color = Color.clear;
+            const int vs = 64;
+            var vtex = new Texture2D(vs, vs, TextureFormat.RGBA32, false);
+            float vhalf = vs * 0.5f;
+            for (int y = 0; y < vs; y++)
+            {
+                for (int x = 0; x < vs; x++)
+                {
+                    float dx = (x - vhalf + 0.5f) / vhalf;
+                    float dy = (y - vhalf + 0.5f) / vhalf;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01((d - 0.52f) / 0.58f);
+                    vtex.SetPixel(x, y, new Color(1f, 1f, 1f, a * a));
+                }
+            }
+            vtex.Apply();
+            _statusVignette.sprite = Sprite.Create(vtex, new Rect(0, 0, vs, vs), new Vector2(0.5f, 0.5f));
 
             // 1) TACTICAL HORROR HEALTH PANEL (Bottom-Left)
             var hpCard = CreatePanel(_root.transform, "HealthCard", new Vector2(0f, 0f), new Vector2(0f, 0f),
