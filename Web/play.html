@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>Jugar — APOCALYPSE VR</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #050507; }
+    #unity-container { width: 100%; height: 100%; position: relative; }
+    #unity-canvas { width: 100%; height: 100%; background: #050507; display: block; }
+    #loader {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: radial-gradient(ellipse at center, #1a1010 0%, #050507 70%);
+      color: #e8e2d6; z-index: 5; text-align: center; padding: 2rem;
+    }
+    #loader[hidden], #loader.is-hidden {
+      display: none !important;
+      pointer-events: none !important;
+    }
+    #loader h1 { font-family: "Segoe UI", sans-serif; letter-spacing: 0.2em; color: #c4281c; margin: 0 0 0.5rem; }
+    #bar { width: min(420px, 80vw); height: 8px; background: #222; margin: 1rem auto 0; border-radius: 4px; overflow: hidden; }
+    #bar > span { display: block; height: 100%; width: 0%; background: #c4281c; transition: width 0.15s; }
+    #back {
+      position: absolute; top: 12px; left: 12px; z-index: 6;
+      color: #e8e2d6; text-decoration: none; font: 13px "Segoe UI", sans-serif;
+      background: rgba(0,0,0,0.5); padding: 8px 12px; border: 1px solid #444;
+    }
+    #vr-btn {
+      position: absolute; top: 12px; right: 12px; z-index: 6;
+      color: #f2eee6; text-decoration: none; font: 600 13px "Segoe UI", sans-serif; letter-spacing: 0.08em;
+      background: rgba(18, 18, 24, 0.78); padding: 8px 14px; border: 1px solid #555;
+      border-radius: 3px;
+    }
+    #vr-btn:hover { background: rgba(196, 40, 28, 0.92); border-color: #ff4a3a; }
+    /* Bridge HTML: WebGL UI raycasts a veces fallan; este botón llama a Unity por SendMessage. */
+    #web-play {
+      display: none;
+      position: absolute;
+      left: 50%;
+      top: 52%;
+      transform: translate(-50%, -50%);
+      z-index: 7;
+      width: min(280px, 70vw);
+      height: 48px;
+      border: 1px solid #555;
+      background: rgba(28, 28, 34, 0.92);
+      color: #f2eee6;
+      font: 600 15px/1 "Segoe UI", sans-serif;
+      letter-spacing: 0.12em;
+      cursor: pointer;
+    }
+    #web-play:hover { background: rgba(196, 40, 28, 0.92); border-color: #c4281c; }
+    #web-play:disabled { opacity: 0.6; cursor: wait; }
+  </style>
+</head>
+<body>
+  <a id="back" href="index.html">← Menú</a>
+  <a id="vr-btn" href="vr.html?v=066">Modo VR →</a>
+  <div id="unity-container">
+    <canvas id="unity-canvas" tabindex="0"></canvas>
+    <div id="loader">
+      <div>
+        <h1>APOCALYPSE VR</h1>
+        <p>Cargando…</p>
+        <div id="bar"><span id="progress"></span></div>
+        <p id="status">Conectando con el build WebGL…</p>
+      </div>
+    </div>
+    <button id="web-play" type="button" aria-label="Jugar">JUGAR</button>
+  </div>
+
+  <script>
+    const buildUrl = "Build";
+    const FALLBACK_VER = "066";
+
+    const progressEl = document.getElementById("progress");
+    const statusEl = document.getElementById("status");
+    const loader = document.getElementById("loader");
+    const canvas = document.getElementById("unity-canvas");
+    const webPlay = document.getElementById("web-play");
+    let unityInstance = null;
+
+    function setStatus(msg) {
+      statusEl.textContent = msg;
+    }
+
+    function fail(msg) {
+      setStatus(msg);
+      progressEl.style.width = "0%";
+      console.error("[APOCALYPSE]", msg);
+    }
+
+    async function resolveBuildVersion() {
+      try {
+        const res = await fetch("version.json?_=" + Date.now(), { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.v) return String(data.v);
+        }
+      } catch (_) {}
+      return FALLBACK_VER;
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("No se pudo cargar " + src));
+        document.body.appendChild(script);
+      });
+    }
+
+    function startRun() {
+      if (!unityInstance) return;
+      webPlay.disabled = true;
+      webPlay.textContent = "CARGANDO…";
+      try {
+        // GameManager está en MainMenu y persiste; StartNewRun carga City.
+        unityInstance.SendMessage("GameManager", "StartNewRun");
+      } catch (err) {
+        console.error("[APOCALYPSE] SendMessage", err);
+        webPlay.disabled = false;
+        webPlay.textContent = "JUGAR";
+        return;
+      }
+      // Tras cambiar de escena el menú Unity desaparece; ocultamos el bridge.
+      setTimeout(() => { webPlay.style.display = "none"; }, 400);
+    }
+
+    webPlay.addEventListener("click", startRun);
+
+    (async function boot() {
+      try {
+        setStatus("Verificando versión más reciente…");
+        const liveVer = await resolveBuildVersion();
+        const ver = "?v=" + encodeURIComponent(liveVer);
+        const loaderUrl = buildUrl + "/WebGL.loader.js" + ver;
+        const config = {
+          dataUrl: buildUrl + "/WebGL.data.gz" + ver,
+          frameworkUrl: buildUrl + "/WebGL.framework.js.gz" + ver,
+          codeUrl: buildUrl + "/WebGL.wasm.gz" + ver,
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: "OND-S",
+          productName: "APOCALYPSE VR",
+          productVersion: "0." + liveVer,
+          // Evita mezclar WebGL.data.gz antiguo en IndexedDB con WebGL.wasm.gz nuevo.
+          cacheControl: function () { return "must-revalidate"; },
+          // Hostinger ya envía Content-Encoding: gzip; el fallback puede romper el WASM.
+          decompressionFallback: false,
+        };
+
+        setStatus("Descargando motor Unity…");
+        // GET (no HEAD): algunos CDN de Hostinger cuelgan o fallan con HEAD.
+        const probe = await fetch(loaderUrl, { method: "GET", cache: "no-store" });
+        if (!probe.ok) throw new Error("Build no encontrado (HTTP " + probe.status + ")");
+
+        await loadScript(loaderUrl);
+        if (typeof createUnityInstance !== "function") {
+          throw new Error("createUnityInstance no disponible");
+        }
+
+        setStatus("Descargando juego (puede tardar en 4G)…");
+        unityInstance = await createUnityInstance(canvas, config, (p) => {
+          const pct = Math.round(p * 100);
+          progressEl.style.width = pct + "%";
+          if (pct < 90) setStatus("Descargando assets… " + pct + "%");
+          else setStatus("Compilando WebAssembly… " + pct + "%");
+        });
+        window.unityInstance = unityInstance;
+
+        loader.style.display = "none";
+        loader.classList.add("is-hidden");
+        loader.setAttribute("hidden", "");
+        loader.style.pointerEvents = "none";
+        webPlay.style.display = "block";
+        canvas.focus();
+      } catch (err) {
+        fail("Error al iniciar: " + (err && err.message ? err.message : err));
+      }
+    })();
+  </script>
+</body>
+</html>

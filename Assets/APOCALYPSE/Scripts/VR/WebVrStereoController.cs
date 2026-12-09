@@ -1,0 +1,544 @@
+using System.Globalization;
+using Apocalypse.Core;
+using Apocalypse.Monsters;
+using Apocalypse.Player;
+using UnityEngine;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+namespace Apocalypse.VR
+{
+    public enum VrViewShape
+    {
+        Normal = 0,
+        Circular = 1
+    }
+
+    /// <summary>
+    /// Full 360° + Up/Down Stereoscopic Cardboard VR controller for Android Web Browsers (vr.html)
+    /// AND Native Mobile Apps (Android APK / iOS IPA — VR-Only Normal & Circular modes).
+    /// - Full 3D quaternion head-tracking (360° yaw + -85°..+85° up/down pitch + head roll)
+    /// - Two stereo shapes: Normal (dual rectangular SBS) & Circular (dual optical circular VR lenses)
+    /// - Three ways to shoot in VR: Screen/Cardboard Tap, Bluetooth Controller, AND Gaze Auto-Fire
+    /// </summary>
+    public class WebVrStereoController : MonoBehaviour
+    {
+        private static WebVrStereoController _instance;
+
+        public static bool IsVrActive => _instance != null && _instance._vrEnabled;
+        public static bool IsVrFiring => _instance != null && _instance._vrEnabled && (_instance._vrFireHeld || Time.time < _instance._vrFirePulseUntil);
+        public static bool IsGazeAutoFireEnabled => _instance != null && _instance._vrEnabled && _instance._autoFireEnabled;
+
+        private bool _vrEnabled;
+        private VrViewShape _shape = VrViewShape.Normal;
+        private bool _autoFireEnabled = true;
+
+        private Camera _mainCam;
+        private Camera _rightEyeCam;
+        private PlayerLook _playerLook;
+        private Vector3 _mainCamOrigLocalPos;
+        private Rect _mainCamOrigRect = new Rect(0f, 0f, 1f, 1f);
+        private float _ipdHalf = 0.032f;
+
+        // Full 3D orientation tracking (Quaternion from WebVR gyro OR native mobile gyro + touch drag)
+        private bool _hasWebQuat;
+        private Quaternion _webQuat = Quaternion.identity;
+        private Quaternion _yawOffset = Quaternion.identity;
+        private bool _needsInitialRecenter = true;
+
+        private float _touchYaw;
+        private float _touchPitch;
+        private bool _usingNativeGyro;
+
+        // VR Firing state
+        private bool _vrFireHeld;
+        private float _vrFirePulseUntil;
+
+        // Overlay UI (Divider, Circular Lens Mask, Stereo Reticles, Mobile VR Mode Switcher)
+        private Canvas _vrOverlayCanvas;
+        private RawImage _circularMaskImage;
+        private GameObject _centerDividerGo;
+        private Image _leftReticle;
+        private Image _rightReticle;
+        private GameObject _mobileControlsBar;
+        private Text _mobileShapeBtnText;
+        private bool _aimingAtZombie;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void EnsureBridge()
+        {
+            if (_instance != null) return;
+            var go = new GameObject("VrWebBridge");
+            DontDestroyOnLoad(go);
+            _instance = go.AddComponent<WebVrStereoController>();
+        }
+
+        private void Awake()
+        {
+            if (_instance != null && _instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            _instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            BuildVrOverlay();
+
+#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
+            // Native Smartphone App: ALWAYS boot straight into VR Stereo (Normal & Circular modes only!)
+            Screen.orientation = ScreenOrientation.LandscapeLeft;
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            EnableNativeGyro();
+            SetVrEnabled(true);
+            if (_mobileControlsBar != null) _mobileControlsBar.SetActive(true);
+#endif
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            DisableStereo();
+        }
+
+        private void OnSceneLoaded(Scene s, LoadSceneMode mode)
+        {
+            _mainCam = null;
+            _rightEyeCam = null;
+            _playerLook = null;
+            if (_vrEnabled)
+                ApplyStereo();
+        }
+
+        private void EnableNativeGyro()
+        {
+            if (SystemInfo.supportsGyroscope)
+            {
+                UnityEngine.Input.gyro.enabled = true;
+                UnityEngine.Input.gyro.updateInterval = 0.016f;
+                _usingNativeGyro = true;
+            }
+        }
+
+        // --- Web Bridge Methods (called from vr.html via SendMessage("VrWebBridge", ...)) ---
+
+        public void ToggleVrStereo() => SetVrEnabled(!_vrEnabled);
+
+        public void SetVrStereo(string state)
+        {
+            bool on = state == "1" || state.Equals("true", System.StringComparison.OrdinalIgnoreCase);
+            SetVrEnabled(on);
+        }
+
+        public void SetVrShape(string shapeName)
+        {
+            if (string.IsNullOrEmpty(shapeName)) return;
+            _shape = shapeName.ToLowerInvariant().Contains("circ") ? VrViewShape.Circular : VrViewShape.Normal;
+            ApplyShapeOverlay();
+        }
+
+        public void ToggleVrShape()
+        {
+            _shape = _shape == VrViewShape.Normal ? VrViewShape.Circular : VrViewShape.Normal;
+            ApplyShapeOverlay();
+        }
+
+        public void SetAutoFire(string state)
+        {
+            _autoFireEnabled = state == "1" || state.Equals("true", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void VrFireDown() => _vrFireHeld = true;
+        public void VrFireUp() => _vrFireHeld = false;
+        public void VrFirePulse() => _vrFirePulseUntil = Time.time + 0.25f;
+
+        public void RecenterVr()
+        {
+            _needsInitialRecenter = true;
+            _touchYaw = 0f;
+            _touchPitch = 0f;
+        }
+
+        /// <summary>
+        /// Receives full 3D screen-compensated orientation quaternion from Android browser (vr.html):
+        /// payload = "qx,qy,qz,qw"
+        /// </summary>
+        public void OnGyroQuaternion(string payload)
+        {
+            if (!_vrEnabled || string.IsNullOrEmpty(payload)) return;
+            var p = payload.Split(',');
+            if (p.Length < 4) return;
+            if (float.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float qx) &&
+                float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float qy) &&
+                float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float qz) &&
+                float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float qw))
+            {
+                var q = new Quaternion(qx, qy, qz, qw);
+                if (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 0.001f)
+                {
+                    _webQuat = Quaternion.Normalize(q);
+                    if (_needsInitialRecenter)
+                    {
+                        Vector3 euler = _webQuat.eulerAngles;
+                        _yawOffset = Quaternion.Euler(0f, -euler.y, 0f);
+                        _needsInitialRecenter = false;
+                    }
+                    _hasWebQuat = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Touch-drag or mouse-drag 360° + up/down look fallback in VR (works even without gyro).
+        /// payload = "dyaw,dpitch"
+        /// </summary>
+        public void OnTouchLook(string payload)
+        {
+            if (!_vrEnabled || string.IsNullOrEmpty(payload)) return;
+            var p = payload.Split(',');
+            if (p.Length < 2) return;
+            if (float.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float dy) &&
+                float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float dp))
+            {
+                _touchYaw += dy;
+                _touchPitch = Mathf.Clamp(_touchPitch + dp, -85f, 85f);
+            }
+        }
+
+        public static bool ShouldGazeAutoFire(Transform aimOrigin, LayerMask hitMask)
+        {
+            if (_instance == null || !_instance._vrEnabled || !_instance._autoFireEnabled || aimOrigin == null)
+                return false;
+
+            if (GameManager.Instance != null && GameManager.Instance.State != GameState.Playing)
+                return false;
+
+            bool aimed = false;
+            if (Physics.SphereCast(aimOrigin.position, 0.36f, aimOrigin.forward, out RaycastHit hit, 48f, hitMask,
+                    QueryTriggerInteraction.Collide))
+            {
+                var enemy = hit.collider.GetComponentInParent<EnemyBase>();
+                if (enemy != null && enemy.IsAlive)
+                    aimed = true;
+            }
+            _instance._aimingAtZombie = aimed;
+            return aimed;
+        }
+
+        private void SetVrEnabled(bool on)
+        {
+            _vrEnabled = on;
+            _vrFireHeld = false;
+            _needsInitialRecenter = true;
+
+            if (_vrEnabled)
+                ApplyStereo();
+            else
+                DisableStereo();
+
+            if (_vrOverlayCanvas != null)
+                _vrOverlayCanvas.gameObject.SetActive(_vrEnabled);
+            ApplyShapeOverlay();
+        }
+
+        private void ApplyStereo()
+        {
+            _mainCam = Camera.main;
+            if (_mainCam == null) return;
+
+            _playerLook = FindAnyObjectByType<PlayerLook>();
+            if (_playerLook != null)
+                _playerLook.SetVrMode(true);
+
+            _mainCamOrigLocalPos = _mainCam.transform.localPosition;
+            _mainCamOrigRect = _mainCam.rect;
+
+            // Left eye viewport (0..0.5)
+            _mainCam.rect = new Rect(0f, 0f, 0.5f, 1f);
+            _mainCam.fieldOfView = 78f;
+
+            if (_rightEyeCam == null)
+            {
+                var rightGo = new GameObject("VR_RightEyeCamera");
+                rightGo.transform.SetParent(_mainCam.transform, false);
+                rightGo.transform.localPosition = new Vector3(_ipdHalf * 2f, 0f, 0f);
+                rightGo.transform.localRotation = Quaternion.identity;
+
+                _rightEyeCam = rightGo.AddComponent<Camera>();
+                _rightEyeCam.CopyFrom(_mainCam);
+                _rightEyeCam.rect = new Rect(0.5f, 0f, 0.5f, 1f);
+                _rightEyeCam.depth = _mainCam.depth + 0.1f;
+
+                var mainUrp = _mainCam.GetComponent<UniversalAdditionalCameraData>();
+                var rightUrp = rightGo.GetComponent<UniversalAdditionalCameraData>() ?? rightGo.AddComponent<UniversalAdditionalCameraData>();
+                if (mainUrp != null && rightUrp != null)
+                    rightUrp.renderPostProcessing = mainUrp.renderPostProcessing;
+            }
+
+            _rightEyeCam.enabled = true;
+        }
+
+        private void DisableStereo()
+        {
+            if (_playerLook != null)
+                _playerLook.SetVrMode(false);
+
+            if (_rightEyeCam != null)
+            {
+                Destroy(_rightEyeCam.gameObject);
+                _rightEyeCam = null;
+            }
+            if (_mainCam != null)
+            {
+                _mainCam.rect = _mainCamOrigRect;
+                _mainCam.transform.localPosition = _mainCamOrigLocalPos;
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (!_vrEnabled) return;
+            if (_mainCam == null)
+            {
+                ApplyStereo();
+                if (_mainCam == null) return;
+            }
+
+            if (_playerLook != null)
+                _playerLook.SetVrMode(true);
+
+            // Compute final 360° + full up/down head orientation
+            Quaternion targetRot;
+            if (_hasWebQuat)
+            {
+                // Combine gyro 3D quaternion with recenter yaw offset & optional touch-drag offset
+                Quaternion baseGyro = _yawOffset * _webQuat;
+                Quaternion touchRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
+                targetRot = touchRot * baseGyro;
+            }
+            else if (_usingNativeGyro && UnityEngine.Input.gyro.enabled)
+            {
+                // Native Android/iOS gyroscope attitude -> Unity landscape world space (full 360° + up/down!)
+                Quaternion g = UnityEngine.Input.gyro.attitude;
+                Quaternion unityGyro = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(g.x, g.y, -g.z, -g.w);
+                if (_needsInitialRecenter)
+                {
+                    _yawOffset = Quaternion.Euler(0f, -unityGyro.eulerAngles.y, 0f);
+                    _needsInitialRecenter = false;
+                }
+                targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f) * (_yawOffset * unityGyro);
+            }
+            else
+            {
+                targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
+            }
+
+            // Apply yaw to Player root (so rifle/hands follow 360°!) and pitch/roll to camera
+            Vector3 e = targetRot.eulerAngles;
+            float pitch = e.x > 180f ? e.x - 360f : e.x;
+            pitch = Mathf.Clamp(pitch, -85f, 85f);
+            float roll = e.z > 180f ? e.z - 360f : e.z;
+            roll = Mathf.Clamp(roll, -35f, 35f);
+
+            if (_playerLook != null)
+            {
+                _playerLook.transform.rotation = Quaternion.Slerp(
+                    _playerLook.transform.rotation,
+                    Quaternion.Euler(0f, e.y, 0f),
+                    18f * Time.deltaTime);
+                _mainCam.transform.localRotation = Quaternion.Slerp(
+                    _mainCam.transform.localRotation,
+                    Quaternion.Euler(pitch, 0f, roll),
+                    18f * Time.deltaTime);
+            }
+            else
+            {
+                _mainCam.transform.rotation = Quaternion.Slerp(
+                    _mainCam.transform.rotation,
+                    Quaternion.Euler(pitch, e.y, roll),
+                    18f * Time.deltaTime);
+            }
+
+            if (_rightEyeCam != null)
+            {
+                _rightEyeCam.fieldOfView = _mainCam.fieldOfView;
+                _rightEyeCam.backgroundColor = _mainCam.backgroundColor;
+            }
+
+            // Highlight stereo reticles red when locked onto a zombie
+            Color retCol = _aimingAtZombie ? new Color(1f, 0.18f, 0.12f, 1f) : new Color(1f, 0.88f, 0.28f, 0.92f);
+            if (_leftReticle != null) _leftReticle.color = retCol;
+            if (_rightReticle != null) _rightReticle.color = retCol;
+        }
+
+        private void ApplyShapeOverlay()
+        {
+            if (_circularMaskImage != null)
+                _circularMaskImage.gameObject.SetActive(_shape == VrViewShape.Circular);
+            if (_centerDividerGo != null)
+                _centerDividerGo.SetActive(_shape == VrViewShape.Normal);
+            if (_mobileShapeBtnText != null)
+                _mobileShapeBtnText.text = _shape == VrViewShape.Circular ? "VISTA: CIRCULAR" : "VISTA: NORMAL";
+        }
+
+        private void BuildVrOverlay()
+        {
+            var go = new GameObject("VRStereoOverlayCanvas");
+            go.transform.SetParent(transform, false);
+            _vrOverlayCanvas = go.AddComponent<Canvas>();
+            _vrOverlayCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _vrOverlayCanvas.sortingOrder = 220;
+
+            var scaler = go.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1280f, 720f);
+            go.AddComponent<GraphicRaycaster>();
+
+            // 1) CIRCULAR OPTICAL VR LENS MASK (Cardboard dual binocular circles)
+            var maskGo = new GameObject("CircularVrLensMask");
+            maskGo.transform.SetParent(go.transform, false);
+            var mrt = maskGo.AddComponent<RectTransform>();
+            mrt.anchorMin = Vector2.zero;
+            mrt.anchorMax = Vector2.one;
+            mrt.offsetMin = Vector2.zero;
+            mrt.offsetMax = Vector2.zero;
+            _circularMaskImage = maskGo.AddComponent<RawImage>();
+            _circularMaskImage.texture = GenerateCircularLensMaskTexture(1024, 512);
+            _circularMaskImage.raycastTarget = false;
+            maskGo.SetActive(false);
+
+            // 2) NORMAL VR CENTER DIVIDER LINE
+            _centerDividerGo = new GameObject("CenterDivider");
+            _centerDividerGo.transform.SetParent(go.transform, false);
+            var drt = _centerDividerGo.AddComponent<RectTransform>();
+            drt.anchorMin = new Vector2(0.5f, 0f);
+            drt.anchorMax = new Vector2(0.5f, 1f);
+            drt.sizeDelta = new Vector2(4f, 0f);
+            var dimg = _centerDividerGo.AddComponent<Image>();
+            dimg.color = Color.black;
+            dimg.raycastTarget = false;
+
+            // 3) DUAL STEREO AIM RETICLES (one centered in each eye)
+            _leftReticle = CreateEyeReticle(go.transform, 0.25f);
+            _rightReticle = CreateEyeReticle(go.transform, 0.75f);
+
+            // 4) NATIVE APP COMPACT VR MODE SWITCHER (NORMAL <-> CIRCULAR + CENTRAR)
+            BuildMobileVrModeSwitcher(go.transform);
+
+            go.SetActive(false);
+        }
+
+        private void BuildMobileVrModeSwitcher(Transform parent)
+        {
+            _mobileControlsBar = new GameObject("MobileVrSwitcher");
+            _mobileControlsBar.transform.SetParent(parent, false);
+            var rt = _mobileControlsBar.AddComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 14f);
+            rt.sizeDelta = new Vector2(310f, 38f);
+
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            // Shape toggle button (VR NORMAL / VR CIRCULAR)
+            _mobileShapeBtnText = CreateMiniButton(_mobileControlsBar.transform, "BtnVrShape", "VISTA: NORMAL",
+                new Vector2(-78f, 0f), new Vector2(148f, 34f), font, ToggleVrShape);
+
+            // Recenter button
+            CreateMiniButton(_mobileControlsBar.transform, "BtnVrRecenter", "CENTRAR 360°",
+                new Vector2(78f, 0f), new Vector2(142f, 34f), font, RecenterVr);
+
+            // Hidden on WebGL (vr.html provides its own crisp top bar); shown on native Android/iOS app!
+            _mobileControlsBar.SetActive(false);
+        }
+
+        private static Text CreateMiniButton(Transform parent, string name, string label, Vector2 pos, Vector2 size,
+            Font font, UnityEngine.Events.UnityAction onClick)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            var img = go.AddComponent<Image>();
+            img.color = new Color(0.06f, 0.06f, 0.08f, 0.78f);
+            var btn = go.AddComponent<Button>();
+            btn.onClick.AddListener(onClick);
+
+            var txtGo = new GameObject("Label");
+            txtGo.transform.SetParent(go.transform, false);
+            var trt = txtGo.AddComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+            var txt = txtGo.AddComponent<Text>();
+            txt.font = font;
+            txt.fontSize = 13;
+            txt.fontStyle = FontStyle.Bold;
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.color = new Color(0.95f, 0.92f, 0.86f, 0.95f);
+            txt.text = label;
+            return txt;
+        }
+
+        private static Image CreateEyeReticle(Transform parent, float xAnchor)
+        {
+            var dot = new GameObject("VrReticle");
+            dot.transform.SetParent(parent, false);
+            var rt = dot.AddComponent<RectTransform>();
+            rt.anchorMin = new Vector2(xAnchor, 0.5f);
+            rt.anchorMax = new Vector2(xAnchor, 0.5f);
+            rt.sizeDelta = new Vector2(7f, 7f);
+            var img = dot.AddComponent<Image>();
+            img.color = new Color(1f, 0.88f, 0.28f, 0.92f);
+            img.raycastTarget = false;
+            return img;
+        }
+
+        private static Texture2D GenerateCircularLensMaskTexture(int width, int height)
+        {
+            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var pixels = new Color32[width * height];
+
+            float cxL = width * 0.25f;
+            float cxR = width * 0.75f;
+            float cy = height * 0.5f;
+            float radius = Mathf.Min(width * 0.235f, height * 0.465f);
+            float innerFade = radius * 0.91f;
+
+            for (int y = 0; y < height; y++)
+            {
+                float dy = y - cy;
+                float dy2 = dy * dy;
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    float dx = (x < width / 2) ? (x - cxL) : (x - cxR);
+                    float dist = Mathf.Sqrt(dx * dx + dy2);
+
+                    byte a;
+                    if (dist <= innerFade)
+                        a = 0;
+                    else if (dist >= radius)
+                        a = 255;
+                    else
+                    {
+                        float t = (dist - innerFade) / (radius - innerFade);
+                        a = (byte)Mathf.RoundToInt(Mathf.SmoothStep(0f, 255f, t));
+                    }
+
+                    pixels[row + x] = new Color32(0, 0, 0, a);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            return tex;
+        }
+    }
+}

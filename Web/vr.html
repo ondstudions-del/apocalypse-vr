@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>Modo VR — APOCALYPSE VR</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: #000;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    #unity-container { width: 100%; height: 100%; position: relative; }
+    #unity-canvas { width: 100%; height: 100%; background: #000; display: block; }
+    #loader {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: radial-gradient(ellipse at center, #1a0d0d 0%, #050507 70%);
+      color: #e8e2d6; z-index: 10; text-align: center; padding: 1.5rem;
+    }
+    #loader[hidden], #loader.is-hidden { display: none !important; pointer-events: none !important; }
+    #loader h1 { font-family: "Segoe UI", sans-serif; letter-spacing: 0.18em; color: #c4281c; margin: 0 0 0.5rem; }
+    #bar { width: min(380px, 80vw); height: 8px; background: #222; margin: 1rem auto 0; border-radius: 4px; overflow: hidden; }
+    #bar > span { display: block; height: 100%; width: 0%; background: #c4281c; transition: width 0.15s; }
+
+    #vr-start-overlay {
+      display: none; position: absolute; inset: 0; z-index: 9;
+      background: rgba(5, 5, 8, 0.9);
+      align-items: center; justify-content: center; flex-direction: column; gap: 14px;
+      padding: 20px; text-align: center; color: #f2eee6; font-family: "Segoe UI", sans-serif;
+    }
+    #vr-start-overlay h2 { margin: 0; letter-spacing: 0.16em; color: #e03024; }
+    .vr-mode-pick { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .vr-btn-choice {
+      padding: 12px 20px; border: 1px solid #555; background: rgba(24, 24, 30, 0.92);
+      color: #eee; font: 600 14px "Segoe UI", sans-serif; letter-spacing: 0.08em; cursor: pointer;
+    }
+    .vr-btn-choice.active { background: rgba(196, 40, 28, 0.92); border-color: #ff4a3a; }
+    #btn-enter-vr {
+      padding: 15px 34px; border: 1px solid #ff4a3a; background: #c4281c; color: #fff;
+      font: 700 16px "Segoe UI", sans-serif; letter-spacing: 0.14em; cursor: pointer;
+    }
+
+    #vr-topbar {
+      display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+      z-index: 8; gap: 6px; align-items: center; opacity: 0.72;
+      font-family: "Segoe UI", sans-serif;
+    }
+    #vr-topbar:hover, #vr-topbar:active { opacity: 1; }
+    #vr-topbar button, #vr-topbar a {
+      color: #f2eee6; text-decoration: none; font: 600 11px "Segoe UI", sans-serif;
+      background: rgba(12, 12, 16, 0.8); border: 1px solid #444; padding: 6px 10px;
+      cursor: pointer; letter-spacing: 0.05em;
+    }
+    #vr-topbar button.active { background: rgba(196, 40, 28, 0.92); border-color: #ff4a3a; }
+  </style>
+</head>
+<body>
+  <div id="unity-container">
+    <canvas id="unity-canvas" tabindex="0"></canvas>
+
+    <div id="loader">
+      <div>
+        <h1>APOCALYPSE VR</h1>
+        <p>Cargando experiencia VR 360°…</p>
+        <div id="bar"><span id="progress"></span></div>
+        <p id="status">Verificando versión más reciente…</p>
+      </div>
+    </div>
+
+    <div id="vr-start-overlay">
+      <h2>MODO VR 360°</h2>
+      <div class="vr-mode-pick">
+        <button id="pick-normal" class="vr-btn-choice active" type="button">VR NORMAL</button>
+        <button id="pick-circular" class="vr-btn-choice" type="button">VR CIRCULAR</button>
+      </div>
+      <button id="btn-enter-vr" type="button">ENTRAR EN VR</button>
+    </div>
+
+    <div id="vr-topbar">
+      <a href="index.html">Menú</a>
+      <button id="btn-shape-normal" class="active" type="button">NORMAL</button>
+      <button id="btn-shape-circular" type="button">CIRCULAR</button>
+      <button id="btn-autofire" class="active" type="button">AUTO-DISPARO</button>
+      <button id="btn-recenter" type="button">CENTRAR</button>
+      <button id="btn-fire" type="button">DISPARAR</button>
+    </div>
+  </div>
+
+  <script>
+    const buildUrl = "Build";
+    const FALLBACK_VER = "066";
+
+    const progressEl = document.getElementById("progress");
+    const statusEl = document.getElementById("status");
+    const loader = document.getElementById("loader");
+    const canvas = document.getElementById("unity-canvas");
+    const startOverlay = document.getElementById("vr-start-overlay");
+    const topbar = document.getElementById("vr-topbar");
+
+    const pickNormal = document.getElementById("pick-normal");
+    const pickCircular = document.getElementById("pick-circular");
+    const btnEnterVr = document.getElementById("btn-enter-vr");
+    const btnShapeNormal = document.getElementById("btn-shape-normal");
+    const btnShapeCircular = document.getElementById("btn-shape-circular");
+    const btnAutoFire = document.getElementById("btn-autofire");
+    const btnRecenter = document.getElementById("btn-recenter");
+    const btnFire = document.getElementById("btn-fire");
+
+    let unityInstance = null;
+    let selectedShape = new URLSearchParams(location.search).get("mode") === "circular" ? "circular" : "normal";
+    let autoFire = true;
+    let vrRunning = false;
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+    function fail(msg) {
+      setStatus(msg);
+      progressEl.style.width = "0%";
+      console.error("[APOCALYPSE VR]", msg);
+    }
+
+    function sendVr(method, arg) {
+      if (!unityInstance) return;
+      try {
+        if (arg === undefined) unityInstance.SendMessage("VrWebBridge", method);
+        else unityInstance.SendMessage("VrWebBridge", method, String(arg));
+      } catch (_) {}
+    }
+
+    function applyShapeUI(shape) {
+      selectedShape = shape;
+      pickNormal.classList.toggle("active", shape === "normal");
+      pickCircular.classList.toggle("active", shape === "circular");
+      btnShapeNormal.classList.toggle("active", shape === "normal");
+      btnShapeCircular.classList.toggle("active", shape === "circular");
+      if (vrRunning) sendVr("SetVrShape", shape);
+    }
+
+    pickNormal.addEventListener("click", () => applyShapeUI("normal"));
+    pickCircular.addEventListener("click", () => applyShapeUI("circular"));
+    btnShapeNormal.addEventListener("click", () => applyShapeUI("normal"));
+    btnShapeCircular.addEventListener("click", () => applyShapeUI("circular"));
+    applyShapeUI(selectedShape);
+
+    btnAutoFire.addEventListener("click", () => {
+      autoFire = !autoFire;
+      btnAutoFire.classList.toggle("active", autoFire);
+      sendVr("SetAutoFire", autoFire ? "1" : "0");
+    });
+
+    btnRecenter.addEventListener("click", () => sendVr("RecenterVr"));
+
+    // Hold or tap fire button
+    btnFire.addEventListener("pointerdown", (e) => { e.stopPropagation(); sendVr("VrFireDown"); });
+    btnFire.addEventListener("pointerup", (e) => { e.stopPropagation(); sendVr("VrFireUp"); });
+    btnFire.addEventListener("pointercancel", () => sendVr("VrFireUp"));
+
+    // Full 3D WebVR Quaternion math from Android DeviceOrientation (360° yaw + full up/down pitch + head tilt!)
+    function quatMul(a, b) {
+      return [
+        a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
+        a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
+        a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3],
+        a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2]
+      ];
+    }
+
+    function eulerYXZToQuat(x, y, z) {
+      const c1 = Math.cos(x / 2), c2 = Math.cos(y / 2), c3 = Math.cos(z / 2);
+      const s1 = Math.sin(x / 2), s2 = Math.sin(y / 2), s3 = Math.sin(z / 2);
+      return [
+        s1 * c2 * c3 + c1 * s2 * s3,
+        c1 * s2 * c3 - s1 * c2 * s3,
+        c1 * c2 * s3 - s1 * s2 * c3,
+        c1 * c2 * c3 + s1 * s2 * s3
+      ];
+    }
+
+    function getScreenOrientRad() {
+      const ang = (screen.orientation && typeof screen.orientation.angle === "number")
+        ? screen.orientation.angle
+        : (typeof window.orientation === "number" ? window.orientation : 0);
+      return ang * Math.PI / 180;
+    }
+
+    const Q_CAM_FIX = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]; // -90° X aligns -Z forward
+
+    function onDeviceOrientation(e) {
+      if (!vrRunning || e.alpha == null || e.beta == null || e.gamma == null) return;
+      const deg2rad = Math.PI / 180;
+      const alpha = e.alpha * deg2rad;   // Z
+      const beta  = e.beta  * deg2rad;   // X'
+      const gamma = e.gamma * deg2rad;   // Y''
+      const orient = getScreenOrientRad();
+
+      // Standard W3C ZXY device orientation quaternion -> screen compensated -> Unity left-handed
+      let q = eulerYXZToQuat(beta, alpha, -gamma);
+      q = quatMul(q, Q_CAM_FIX);
+      const halfO = -orient / 2;
+      const qScreen = [0, 0, Math.sin(halfO), Math.cos(halfO)];
+      q = quatMul(q, qScreen);
+
+      // Convert right-handed WebGL quaternion to Unity left-handed quaternion (-x, -y, z, w)
+      const payload = (-q[0]).toFixed(4) + "," + (-q[1]).toFixed(4) + "," + q[2].toFixed(4) + "," + q[3].toFixed(4);
+      sendVr("OnGyroQuaternion", payload);
+    }
+
+    // Touch-drag 360° + up/down fallback AND tap-to-fire (Cardboard trigger)
+    let pointerActive = false;
+    let pointerMoved = false;
+    let lastX = 0, lastY = 0;
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!vrRunning) return;
+      pointerActive = true;
+      pointerMoved = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!vrRunning || !pointerActive) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      if (Math.abs(dx) + Math.abs(dy) > 3) pointerMoved = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      sendVr("OnTouchLook", (dx * 0.28).toFixed(3) + "," + (dy * 0.24).toFixed(3));
+    });
+
+    canvas.addEventListener("pointerup", () => {
+      if (!vrRunning) return;
+      if (pointerActive && !pointerMoved) {
+        // Quick tap / Cardboard trigger fires weapon immediately!
+        sendVr("VrFirePulse");
+      }
+      pointerActive = false;
+    });
+
+    canvas.addEventListener("pointercancel", () => {
+      pointerActive = false;
+      sendVr("VrFireUp");
+    });
+
+    async function enterVrExperience() {
+      if (!unityInstance) return;
+      try {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        if (screen.orientation && screen.orientation.lock) {
+          await screen.orientation.lock("landscape").catch(() => {});
+        }
+      } catch (_) {}
+
+      try {
+        if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+          await DeviceOrientationEvent.requestPermission();
+        }
+        window.addEventListener("deviceorientation", onDeviceOrientation, true);
+      } catch (_) {}
+
+      vrRunning = true;
+      startOverlay.style.display = "none";
+      topbar.style.display = "flex";
+
+      try { unityInstance.SendMessage("GameManager", "StartNewRun"); } catch (_) {}
+      setTimeout(() => {
+        sendVr("SetVrStereo", "1");
+        sendVr("SetVrShape", selectedShape);
+        sendVr("SetAutoFire", autoFire ? "1" : "0");
+        sendVr("RecenterVr");
+      }, 450);
+    }
+
+    btnEnterVr.addEventListener("click", enterVrExperience);
+
+    async function resolveBuildVersion() {
+      try {
+        const res = await fetch("version.json?_=" + Date.now(), { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.v) return String(data.v);
+        }
+      } catch (_) {}
+      return FALLBACK_VER;
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("No se pudo cargar " + src));
+        document.body.appendChild(script);
+      });
+    }
+
+    (async function boot() {
+      try {
+        const liveVer = await resolveBuildVersion();
+        const ver = "?v=" + encodeURIComponent(liveVer);
+        const loaderUrl = buildUrl + "/WebGL.loader.js" + ver;
+        const config = {
+          dataUrl: buildUrl + "/WebGL.data.gz" + ver,
+          frameworkUrl: buildUrl + "/WebGL.framework.js.gz" + ver,
+          codeUrl: buildUrl + "/WebGL.wasm.gz" + ver,
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: "OND-S",
+          productName: "APOCALYPSE VR",
+          productVersion: "0." + liveVer,
+          cacheControl: function () { return "must-revalidate"; },
+          decompressionFallback: false,
+        };
+
+        setStatus("Descargando motor VR…");
+        const probe = await fetch(loaderUrl, { method: "GET", cache: "no-store" });
+        if (!probe.ok) throw new Error("Build no encontrado (HTTP " + probe.status + ")");
+
+        await loadScript(loaderUrl);
+        setStatus("Descargando mundo 3D…");
+        unityInstance = await createUnityInstance(canvas, config, (p) => {
+          const pct = Math.round(p * 100);
+          progressEl.style.width = pct + "%";
+          if (pct < 90) setStatus("Descargando assets… " + pct + "%");
+          else setStatus("Compilando WebAssembly… " + pct + "%");
+        });
+        window.unityInstance = unityInstance;
+
+        loader.style.display = "none";
+        loader.classList.add("is-hidden");
+        loader.setAttribute("hidden", "");
+        startOverlay.style.display = "flex";
+      } catch (err) {
+        fail("Error al iniciar VR: " + (err && err.message ? err.message : err));
+      }
+    })();
+  </script>
+</body>
+</html>

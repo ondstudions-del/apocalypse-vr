@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>Explorar Mapa — APOCALYPSE VR</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #050507; }
+    #unity-container { width: 100%; height: 100%; position: relative; }
+    #unity-canvas { width: 100%; height: 100%; background: #050507; display: block; cursor: grab; }
+    #unity-canvas:active { cursor: grabbing; }
+    #loader {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: radial-gradient(ellipse at center, #1a1010 0%, #050507 70%);
+      color: #e8e2d6; z-index: 5; text-align: center; padding: 2rem;
+    }
+    #loader[hidden], #loader.is-hidden { display: none !important; pointer-events: none !important; }
+    #loader h1 { font-family: "Segoe UI", sans-serif; letter-spacing: 0.2em; color: #c4281c; margin: 0 0 0.5rem; }
+    #bar { width: min(420px, 80vw); height: 8px; background: #222; margin: 1rem auto 0; border-radius: 4px; overflow: hidden; }
+    #bar > span { display: block; height: 100%; width: 0%; background: #c4281c; transition: width 0.15s; }
+    #topbar {
+      position: absolute; top: 12px; left: 12px; right: 12px; z-index: 6;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      font: 13px "Segoe UI", sans-serif;
+    }
+    #topbar a, #topbar button {
+      color: #e8e2d6; text-decoration: none;
+      background: rgba(12, 12, 16, 0.72); padding: 8px 12px;
+      border: 1px solid #444; cursor: pointer; font: inherit;
+    }
+    #topbar button.active { background: rgba(196, 40, 28, 0.9); border-color: #c4281c; font-weight: 600; }
+    #topbar .badge {
+      margin-left: auto; color: #cfc8b8; background: rgba(0,0,0,0.55);
+      padding: 6px 10px; border: 1px solid #333; font-size: 12px;
+    }
+    #controls-hint {
+      position: absolute; left: 12px; bottom: 12px; z-index: 4;
+      color: #cfc8b8; font: 12px/1.4 "Segoe UI", sans-serif;
+      background: rgba(0,0,0,0.55); padding: 8px 10px; border: 1px solid #333;
+    }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <a href="index.html">← Menú</a>
+    <a href="play.html?v=066">Jugar</a>
+    <button type="button" data-map="Overview" class="active">Vista General</button>
+    <button type="button" data-map="City">Ciudad</button>
+    <button type="button" data-map="Hospital">Hospital</button>
+    <button type="button" data-map="Subway">Metro</button>
+    <span class="badge">Mapa Unificado · Modo Explorador</span>
+  </div>
+
+  <div id="unity-container">
+    <canvas id="unity-canvas" tabindex="0"></canvas>
+    <div id="loader">
+      <div>
+        <h1>APOCALYPSE VR</h1>
+        <p>Cargando vista aérea del mapa…</p>
+        <div id="bar"><span id="progress"></span></div>
+        <p id="status">Conectando con el build WebGL…</p>
+      </div>
+    </div>
+    <div id="controls-hint">
+      WASD / Flechas: volar · Arrastrar mouse: mirar · Rueda: zoom · Q/E o Espacio/Shift: bajar/subir · R: vista aérea · 1/2/3: cambiar mapa · 3D: <a href="https://vinish.dev/free-3d-models/" target="_blank" rel="noopener" style="color:#b8b0a0;">vinish.dev</a> (CC BY 4.0)
+    </div>
+  </div>
+
+  <script>
+    const buildUrl = "Build";
+    const FALLBACK_VER = "066";
+
+    const progressEl = document.getElementById("progress");
+    const statusEl = document.getElementById("status");
+    const loader = document.getElementById("loader");
+    const canvas = document.getElementById("unity-canvas");
+    const mapButtons = Array.from(document.querySelectorAll("#topbar button[data-map]"));
+    let unityInstance = null;
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+    function fail(msg) {
+      setStatus(msg);
+      progressEl.style.width = "0%";
+      console.error("[APOCALYPSE]", msg);
+    }
+
+    async function resolveBuildVersion() {
+      try {
+        const res = await fetch("version.json?_=" + Date.now(), { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.v) return String(data.v);
+        }
+      } catch (_) {}
+      return FALLBACK_VER;
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("No se pudo cargar " + src));
+        document.body.appendChild(script);
+      });
+    }
+
+    function openMap(sceneName) {
+      mapButtons.forEach(b => b.classList.toggle("active", b.dataset.map === sceneName));
+      if (!unityInstance) return;
+      unityInstance.SendMessage("GameManager", "EnterExplorerMode", sceneName);
+      canvas.focus();
+    }
+
+    mapButtons.forEach(btn => {
+      btn.addEventListener("click", () => openMap(btn.dataset.map));
+    });
+
+    (async function boot() {
+      try {
+        setStatus("Verificando versión más reciente…");
+        const liveVer = await resolveBuildVersion();
+        const ver = "?v=" + encodeURIComponent(liveVer);
+        const loaderUrl = buildUrl + "/WebGL.loader.js" + ver;
+        const config = {
+          dataUrl: buildUrl + "/WebGL.data.gz" + ver,
+          frameworkUrl: buildUrl + "/WebGL.framework.js.gz" + ver,
+          codeUrl: buildUrl + "/WebGL.wasm.gz" + ver,
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: "OND-S",
+          productName: "APOCALYPSE VR",
+          productVersion: "0." + liveVer,
+          cacheControl: function () { return "must-revalidate"; },
+          decompressionFallback: false,
+        };
+
+        setStatus("Descargando motor Unity…");
+        const probe = await fetch(loaderUrl, { method: "GET", cache: "no-store" });
+        if (!probe.ok) throw new Error("Build no encontrado (HTTP " + probe.status + ")");
+
+        await loadScript(loaderUrl);
+        if (typeof createUnityInstance !== "function") {
+          throw new Error("createUnityInstance no disponible");
+        }
+
+        setStatus("Descargando mapas…");
+        unityInstance = await createUnityInstance(canvas, config, (p) => {
+          const pct = Math.round(p * 100);
+          progressEl.style.width = pct + "%";
+          if (pct < 90) setStatus("Descargando assets… " + pct + "%");
+          else setStatus("Compilando WebAssembly… " + pct + "%");
+        });
+        window.unityInstance = unityInstance;
+
+        loader.style.display = "none";
+        loader.classList.add("is-hidden");
+        loader.setAttribute("hidden", "");
+        loader.style.pointerEvents = "none";
+
+        const initial = new URLSearchParams(location.search).get("m") || "Overview";
+        setTimeout(() => openMap(initial), 350);
+      } catch (err) {
+        fail("Error al iniciar: " + (err && err.message ? err.message : err));
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &8173568522198075559
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 6824572500050295083}
+  - component: {fileID: 6539867697052878730}
+  m_Layer: 0
+  m_Name: zombie-crawler
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &6824572500050295083
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8173568522198075559}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1799873444061341905}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &6539867697052878730
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8173568522198075559}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ff98f34071d00f64f8e447d0668ba3dc, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Apocalypse.Monsters.ZombieGlbClipSet
+  variantName: zombie-crawler
+  isCrawler: 1
+  isStaticMesh: 0
+  yOffset: 0
+  colliderHeight: 1.05
+  colliderRadius: 0.42
+  idleClip: {fileID: 8513874004014098567, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  walkClip: {fileID: 0}
+  runClip: {fileID: 0}
+  crawlClip: {fileID: 7990668713438743989, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  attackClip: {fileID: 1405534378272388581, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  biteClip: {fileID: 3513196197318169259, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  hitClip: {fileID: -5193681874456876713, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  deathClip: {fileID: -4669247909627572057, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  screamClip: {fileID: 0}
+--- !u!1001 &950820868834188515
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 6824572500050295083}
+    m_Modifications:
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5614012126986715743, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+      propertyPath: m_Name
+      value: Model
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 7231842877838454184, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+--- !u!4 &1799873444061341905 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -7652862790892473294, guid: 21e2ddcc571eb4d4fbac2dfb60a0e9cd, type: 3}
+  m_PrefabInstance: {fileID: 950820868834188515}
+  m_PrefabAsset: {fileID: 0}

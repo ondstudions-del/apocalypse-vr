@@ -1,0 +1,43 @@
+# APOCALYPSE VR — Hostinger / Apache
+DirectoryIndex index.html
+
+# Unity WebGL gzip: servir .gz YA comprimidos con Content-Encoding,
+# sin volver a comprimir (evita doble gzip).
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType application/javascript .js
+  AddType application/octet-stream .data
+  AddEncoding gzip .gz
+  RemoveType .gz
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|json)$">
+    Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+  <FilesMatch "\.data\.gz$">
+    Header set Content-Type "application/octet-stream"
+    Header set Content-Encoding "gzip"
+    Header unset Content-Length
+  </FilesMatch>
+  <FilesMatch "\.wasm\.gz$">
+    Header set Content-Type "application/wasm"
+    Header set Content-Encoding "gzip"
+    Header unset Content-Length
+  </FilesMatch>
+  <FilesMatch "\.framework\.js\.gz$">
+    Header set Content-Type "application/javascript"
+    Header set Content-Encoding "gzip"
+    Header unset Content-Length
+  </FilesMatch>
+  <FilesMatch "\.js$">
+    Header set Content-Type "application/javascript"
+  </FilesMatch>
+</IfModule>
+
+# No recomprimir archivos ya gzip
+<IfModule mod_deflate.c>
+  SetEnvIfNoCase Request_URI "\.gz$" no-gzip dont-vary
+</IfModule>
