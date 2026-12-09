@@ -1,3 +1,4 @@
+using System.Collections;
 using Apocalypse.Core;
 using Apocalypse.SaveSystem;
 using UnityEngine;
@@ -5,10 +6,10 @@ using UnityEngine;
 namespace Apocalypse.Audio
 {
     /// <summary>
-    /// Eerie, spine-chilling horror soundtrack with ZERO drums or percussion:
-    /// dark minor orchestral horror strings, haunting lonely piano/music-box notes echoing in the fog,
-    /// ghostly breathy choir swells, and chilling CoD-style round-start bells.
-    /// Also silences any legacy drum/combat AudioSources that might exist in scenes.
+    /// Plays the user's custom horror background music (CustomAudio/bgm_horror -> MUSICA DE FONDO.mp3)
+    /// and custom wave-transition music (CustomAudio/next_wave -> SIGUIENTE OLEADA.mp3):
+    /// - When a wave finishes / resets, smoothly fades DOWN the background music,
+    ///   plays SIGUIENTE OLEADA.mp3 completely, and once it ends smoothly fades the background music back UP!
     /// </summary>
     public class AudioDirector : MonoBehaviour
     {
@@ -18,14 +19,15 @@ namespace Apocalypse.Audio
         [SerializeField] private AudioClip bossMusic;
         [SerializeField] private AudioClip gameOverStinger;
 
-        private AudioSource _stingerSource;
-        private static AudioClip _creepyHorrorMusic;
-        private static AudioClip _waveBellClip;
-        private static AudioClip _waveClearClip;
+        private AudioSource _waveTransitionSource;
+        private AudioClip _customBgm;
+        private AudioClip _customNextWave;
+        private float _targetMusicVol = 0.58f;
+        private bool _isDuckingForWaveMusic;
+        private Coroutine _waveDuckCoroutine;
 
         private void Awake()
         {
-            // Clear any legacy serialized drum clips so they can NEVER play
             menuMusic = null;
             waveMusic = null;
             bossMusic = null;
@@ -38,21 +40,24 @@ namespace Apocalypse.Audio
                 musicSource.spatialBlend = 0f;
             }
 
-            _stingerSource = gameObject.AddComponent<AudioSource>();
-            _stingerSource.loop = false;
-            _stingerSource.playOnAwake = false;
-            _stingerSource.spatialBlend = 0f;
+            _waveTransitionSource = gameObject.AddComponent<AudioSource>();
+            _waveTransitionSource.loop = false;
+            _waveTransitionSource.playOnAwake = false;
+            _waveTransitionSource.spatialBlend = 0f;
+
+            _customBgm = Resources.Load<AudioClip>("CustomAudio/bgm_horror");
+            _customNextWave = Resources.Load<AudioClip>("CustomAudio/next_wave");
 
             SilenceLegacyDrumSources();
             ApplyVolumes();
-            PlayCreepyHorrorMusic();
+            StartBackgroundMusic();
         }
 
         private void OnEnable()
         {
             GameEvents.StateChanged += OnState;
             GameEvents.BossSpawned += OnBoss;
-            GameEvents.WaveStarted += OnWave;
+            GameEvents.WaveStarted += OnWaveStarted;
             GameEvents.WaveCleared += OnWaveCleared;
         }
 
@@ -60,7 +65,7 @@ namespace Apocalypse.Audio
         {
             GameEvents.StateChanged -= OnState;
             GameEvents.BossSpawned -= OnBoss;
-            GameEvents.WaveStarted -= OnWave;
+            GameEvents.WaveStarted -= OnWaveStarted;
             GameEvents.WaveCleared -= OnWaveCleared;
         }
 
@@ -68,17 +73,21 @@ namespace Apocalypse.Audio
         {
             var s = SaveService.Instance != null ? SaveService.Instance.Data.Settings : null;
             float master = s != null ? s.MasterVolume : 1f;
-            float music = s != null ? s.MusicVolume : 0.72f;
+            float music = s != null ? s.MusicVolume : 0.78f;
             AudioListener.volume = master;
-            if (musicSource != null) musicSource.volume = music * 0.62f;
-            if (_stingerSource != null) _stingerSource.volume = music * 0.75f;
+            _targetMusicVol = music * 0.65f;
+
+            if (musicSource != null && !_isDuckingForWaveMusic)
+                musicSource.volume = _targetMusicVol;
+            if (_waveTransitionSource != null)
+                _waveTransitionSource.volume = Mathf.Clamp01(music * 1.1f);
         }
 
         private void SilenceLegacyDrumSources()
         {
             foreach (var src in FindObjectsByType<AudioSource>(FindObjectsSortMode.None))
             {
-                if (src == musicSource || src == _stingerSource || src.clip == null) continue;
+                if (src == musicSource || src == _waveTransitionSource || src.clip == null) continue;
                 string cn = src.clip.name.ToLowerInvariant();
                 if (cn.Contains("music") || cn.Contains("drum") || cn.Contains("beat") || cn.Contains("loop"))
                 {
@@ -91,170 +100,114 @@ namespace Apocalypse.Audio
         private void OnState(GameState prev, GameState next)
         {
             SilenceLegacyDrumSources();
-            PlayCreepyHorrorMusic();
+            if (!_isDuckingForWaveMusic)
+                StartBackgroundMusic();
         }
 
-        private void OnBoss() => PlayWaveBell();
-
-        private void OnWave(int wave)
+        private void OnBoss()
         {
-            PlayCreepyHorrorMusic();
-            PlayWaveBell();
+            // Subtle accent without interrupting wave transition
+        }
+
+        private void OnWaveStarted(int wave)
+        {
+            // Wave 1 starts with background music; waves 2+ already triggered SIGUIENTE OLEADA on WaveCleared!
+            if (wave == 1 && !_isDuckingForWaveMusic)
+                StartBackgroundMusic();
         }
 
         private void OnWaveCleared(int wave)
         {
-            if (_waveClearClip == null) _waveClearClip = GenerateWaveClearChime();
-            if (_stingerSource != null) _stingerSource.PlayOneShot(_waveClearClip, 0.85f);
+            // Every time a wave finishes / resets:
+            // 1) Fade DOWN background music
+            // 2) Play SIGUIENTE OLEADA.mp3 completely
+            // 3) Once finished, fade background music right back UP!
+            if (_waveDuckCoroutine != null)
+                StopCoroutine(_waveDuckCoroutine);
+            _waveDuckCoroutine = StartCoroutine(PlayWaveTransitionAndRestoreBgm());
         }
 
-        private void PlayWaveBell()
+        private IEnumerator PlayWaveTransitionAndRestoreBgm()
         {
-            if (_waveBellClip == null) _waveBellClip = GenerateHauntedWaveBell();
-            if (_stingerSource != null) _stingerSource.PlayOneShot(_waveBellClip, 0.9f);
+            _isDuckingForWaveMusic = true;
+
+            if (_customNextWave == null)
+                _customNextWave = Resources.Load<AudioClip>("CustomAudio/next_wave");
+
+            // 1) Smoothly fade DOWN background music
+            if (musicSource != null && musicSource.isPlaying)
+            {
+                float startVol = musicSource.volume;
+                float duckVol = _targetMusicVol * 0.06f;
+                float t = 0f;
+                while (t < 0.65f)
+                {
+                    t += Time.unscaledDeltaTime;
+                    musicSource.volume = Mathf.Lerp(startVol, duckVol, t / 0.65f);
+                    yield return null;
+                }
+                musicSource.volume = duckVol;
+            }
+
+            // 2) Play SIGUIENTE OLEADA.mp3 in full
+            if (_customNextWave != null && _waveTransitionSource != null)
+            {
+                _waveTransitionSource.Stop();
+                _waveTransitionSource.clip = _customNextWave;
+                _waveTransitionSource.Play();
+
+                // Wait until SIGUIENTE OLEADA.mp3 finishes playing completely
+                float maxWait = Mathf.Max(1f, _customNextWave.length + 0.35f);
+                float elapsed = 0f;
+                while (elapsed < maxWait && _waveTransitionSource != null && _waveTransitionSource.isPlaying)
+                {
+                    elapsed += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+            }
+            else
+            {
+                yield return new WaitForSecondsRealtime(2.5f);
+            }
+
+            // 3) Smoothly bring MUSICA DE FONDO.mp3 back up!
+            StartBackgroundMusic();
+            if (musicSource != null)
+            {
+                float fromVol = musicSource.volume;
+                float t = 0f;
+                while (t < 1.25f)
+                {
+                    t += Time.unscaledDeltaTime;
+                    musicSource.volume = Mathf.Lerp(fromVol, _targetMusicVol, t / 1.25f);
+                    yield return null;
+                }
+                musicSource.volume = _targetMusicVol;
+            }
+
+            _isDuckingForWaveMusic = false;
+            _waveDuckCoroutine = null;
         }
 
-        private void PlayCreepyHorrorMusic()
+        private void StartBackgroundMusic()
         {
             if (musicSource == null) return;
-            if (_creepyHorrorMusic == null)
-                _creepyHorrorMusic = GenerateCreepyHorrorSoundtrack();
-            if (musicSource.clip == _creepyHorrorMusic && musicSource.isPlaying) return;
+            if (_customBgm == null)
+                _customBgm = Resources.Load<AudioClip>("CustomAudio/bgm_horror");
+
+            if (_customBgm == null) return;
+
+            if (musicSource.clip == _customBgm && musicSource.isPlaying)
+            {
+                if (!_isDuckingForWaveMusic)
+                    musicSource.volume = _targetMusicVol;
+                return;
+            }
+
             musicSource.loop = true;
-            musicSource.clip = _creepyHorrorMusic;
+            musicSource.clip = _customBgm;
+            musicSource.volume = _isDuckingForWaveMusic ? _targetMusicVol * 0.06f : _targetMusicVol;
             musicSource.Play();
-        }
-
-        /// <summary>
-        /// 24-second seamless dark horror soundtrack:
-        /// - Bowed minor horror cello/violin strings (smooth continuous sustain, ZERO drums or beats!)
-        /// - Eerie lonely haunted piano / music-box minor notes echoing in the dark
-        /// - Ghostly choir swell drifting slowly in the fog.
-        /// </summary>
-        private static AudioClip GenerateCreepyHorrorSoundtrack()
-        {
-            const int sr = 22050;
-            const int dur = 24;
-            int n = sr * dur;
-            float[] data = new float[n];
-            System.Random rng = new(909);
-            float breathLp = 0f;
-
-            // Lonely haunting D-minor / Phrygian horror notes (timeSec, freqHz, amp)
-            (float start, float freq, float amp)[] pianoNotes =
-            {
-                (1.0f, 587.33f, 0.16f), // D5
-                (2.8f, 622.25f, 0.14f), // Eb5 (creepy minor 2nd)
-                (4.6f, 554.37f, 0.15f), // C#5 (harmonic minor tension)
-                (7.2f, 440.00f, 0.15f), // A4
-                (10.0f, 466.16f, 0.14f), // Bb4
-                (12.6f, 415.30f, 0.15f), // Ab4 (tritone horror)
-                (15.2f, 293.66f, 0.18f), // D4
-                (18.0f, 311.13f, 0.15f), // Eb4
-                (20.4f, 277.18f, 0.14f), // C#4
-            };
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)sr;
-                float cycle = t / dur; // 0..1 seamless
-
-                // Smooth bowed dark cello/string pad (pure smooth sustain — NO beating thump!)
-                float swellA = 0.55f + 0.45f * Mathf.Sin(cycle * Mathf.PI * 2f);
-                float swellB = 0.50f + 0.50f * Mathf.Sin(cycle * Mathf.PI * 2f + 2.1f);
-                float vib = Mathf.Sin(t * 3.1f) * 0.004f;
-
-                // D2 (73.42), F2 (87.31), Ab2 (103.83), A2 (110.00) bowed string harmonics
-                float d2 = Mathf.Sin(2f * Mathf.PI * 73.42f * (1f + vib) * t) * 0.22f
-                         + Mathf.Sin(2f * Mathf.PI * 146.83f * (1f + vib) * t) * 0.09f;
-                float f2 = Mathf.Sin(2f * Mathf.PI * 87.31f * t) * 0.14f * swellA;
-                float ab2 = Mathf.Sin(2f * Mathf.PI * 103.83f * t) * 0.10f * swellB;
-
-                // Ghostly high choir harmonic drifting in and out
-                float choirEnv = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(cycle * Mathf.PI * 4f - 0.8f), 2f);
-                float choir = (Mathf.Sin(2f * Mathf.PI * 293.66f * t + Mathf.Sin(t * 2.2f) * 0.6f) * 0.06f
-                            + Mathf.Sin(2f * Mathf.PI * 311.13f * t) * 0.045f) * choirEnv;
-
-                // Haunting dark piano / music-box notes with natural decay & subtle echo
-                float melody = 0f;
-                for (int k = 0; k < pianoNotes.Length; k++)
-                {
-                    float dt = t - pianoNotes[k].start;
-                    if (dt > 0f && dt < 3.6f)
-                    {
-                        float env = Mathf.Exp(-dt * 1.45f) * Mathf.Clamp01(dt * 45f);
-                        float f = pianoNotes[k].freq;
-                        float tone = Mathf.Sin(2f * Mathf.PI * f * dt) * 0.7f
-                                   + Mathf.Sin(2f * Mathf.PI * f * 2.0f * dt) * 0.22f * Mathf.Exp(-dt * 2.8f)
-                                   + Mathf.Sin(2f * Mathf.PI * f * 3.01f * dt) * 0.08f * Mathf.Exp(-dt * 4f);
-                        melody += tone * env * pianoNotes[k].amp;
-                    }
-                    // Soft ghostly delay echo 0.65s later
-                    float dtEcho = dt - 0.65f;
-                    if (dtEcho > 0f && dtEcho < 2.8f)
-                    {
-                        float env = Mathf.Exp(-dtEcho * 1.8f) * Mathf.Clamp01(dtEcho * 30f);
-                        melody += Mathf.Sin(2f * Mathf.PI * pianoNotes[k].freq * dtEcho) * env * pianoNotes[k].amp * 0.28f;
-                    }
-                }
-
-                // Cold eerie dark air whisper
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                breathLp += (white - breathLp) * 0.015f;
-
-                float mixed = (d2 + f2 + ab2 + choir + melody + breathLp * 0.14f) * 0.85f;
-                data[i] = Mathf.Clamp(mixed, -0.92f, 0.92f);
-            }
-
-            var clip = AudioClip.Create("CreepyHorrorSoundtrack", n, 1, sr, false);
-            clip.SetData(data, 0);
-            return clip;
-        }
-
-        /// <summary>
-        /// Chilling ominous cathedral/horror bell toll at the start of each CoD Zombies wave.
-        /// </summary>
-        private static AudioClip GenerateHauntedWaveBell()
-        {
-            const int sr = 22050;
-            const float dur = 3.2f;
-            int n = Mathf.RoundToInt(sr * dur);
-            float[] data = new float[n];
-            float[] partials = { 146.83f, 220.0f, 311.13f, 440.0f, 622.25f };
-            float[] amps = { 0.42f, 0.26f, 0.20f, 0.12f, 0.07f };
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)sr;
-                float s = 0f;
-                for (int p = 0; p < partials.Length; p++)
-                    s += Mathf.Sin(2f * Mathf.PI * partials[p] * t) * amps[p] * Mathf.Exp(-t * (0.85f + p * 0.35f));
-                s *= Mathf.Clamp01(t * 40f);
-                data[i] = Mathf.Clamp(s, -0.9f, 0.9f);
-            }
-            var clip = AudioClip.Create("HauntedWaveBell", n, 1, sr, false);
-            clip.SetData(data, 0);
-            return clip;
-        }
-
-        private static AudioClip GenerateWaveClearChime()
-        {
-            const int sr = 22050;
-            const float dur = 2.4f;
-            int n = Mathf.RoundToInt(sr * dur);
-            float[] data = new float[n];
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)sr;
-                float env = Mathf.Exp(-t * 1.1f) * Mathf.Clamp01(t * 25f);
-                float s = (Mathf.Sin(2f * Mathf.PI * 293.66f * t) * 0.35f
-                         + Mathf.Sin(2f * Mathf.PI * 440.0f * t) * 0.28f
-                         + Mathf.Sin(2f * Mathf.PI * 587.33f * t) * 0.22f) * env;
-                data[i] = Mathf.Clamp(s, -0.85f, 0.85f);
-            }
-            var clip = AudioClip.Create("WaveClearChime", n, 1, sr, false);
-            clip.SetData(data, 0);
-            return clip;
         }
     }
 }

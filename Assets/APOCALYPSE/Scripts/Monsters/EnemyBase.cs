@@ -33,6 +33,7 @@ namespace Apocalypse.Monsters
         private float _despawnAt = -1f;
         private float _nextMoanTime;
         private AudioSource _audio;
+        private AudioSource _spatialVoiceSource;
         private Rigidbody _rb;
         private Collider _col;
         private EnemyAnimDriver _anim;
@@ -60,9 +61,17 @@ namespace Apocalypse.Monsters
             _audio = GetComponent<AudioSource>();
             if (_audio == null) _audio = gameObject.AddComponent<AudioSource>();
             _audio.spatialBlend = 1f;
-            _audio.maxDistance = 35f;
-            _audio.rolloffMode = AudioRolloffMode.Linear;
+            _audio.minDistance = 2.5f;
+            _audio.maxDistance = 32f;
+            _audio.rolloffMode = AudioRolloffMode.Logarithmic;
             _audio.playOnAwake = false;
+
+            _spatialVoiceSource = gameObject.AddComponent<AudioSource>();
+            _spatialVoiceSource.spatialBlend = 1f;
+            _spatialVoiceSource.minDistance = 2.5f;
+            _spatialVoiceSource.maxDistance = 32f;
+            _spatialVoiceSource.rolloffMode = AudioRolloffMode.Logarithmic;
+            _spatialVoiceSource.playOnAwake = false;
 
             _rb = GetComponent<Rigidbody>();
             if (_rb == null)
@@ -189,6 +198,7 @@ namespace Apocalypse.Monsters
         public void OnReturnToPool()
         {
             IsAlive = false;
+            ZombieSpatialAudioDirector.ReleaseOwner(this);
             _exploding = false;
             transform.localScale = _baseScale;
             Died = null;
@@ -256,11 +266,13 @@ namespace Apocalypse.Monsters
                 }
             }
 
+            ZombieSpatialAudioDirector.TickOwner(this);
+
             if (Time.time >= _nextMoanTime)
             {
-                // ALWAYS use guttural procedural zombie voice (never legacy mp3 tracks)
-                Play(ZombieVoiceBank.GetRandomGroan(), 0.58f);
-                _nextMoanTime = Time.time + Random.Range(3.0f, 6.8f);
+                // Single-source 3D spatialized ZOMBIES SONIDO.mp3 distributed with unique slices/pitches per zombie!
+                ZombieSpatialAudioDirector.TryPlayUnique3DSegment(this, _spatialVoiceSource, 0.9f);
+                _nextMoanTime = Time.time + Random.Range(2.4f, 5.2f);
             }
 
             // Zombies ALWAYS walk continuously toward the player (NEVER teleport/pop when player rotates camera!)
@@ -483,6 +495,7 @@ namespace Apocalypse.Monsters
         private void Die()
         {
             IsAlive = false;
+            ZombieSpatialAudioDirector.ReleaseOwner(this);
             ZombieAttackDirector.Instance?.ReleaseAttackSlot(this);
             if (_col != null) _col.enabled = false;
 
