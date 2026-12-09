@@ -48,6 +48,7 @@ namespace Apocalypse.VR
         private bool _hasWebQuat;
         private Quaternion _webQuat = Quaternion.identity;
         private Quaternion _yawOffset = Quaternion.identity;
+        private Quaternion _gyroScreenFix = Quaternion.identity;
         private Quaternion _lastYawRot = Quaternion.identity;
         private bool _needsInitialRecenter = true;
 
@@ -183,37 +184,23 @@ namespace Apocalypse.VR
             _menuButtons = canvas.GetComponentsInChildren<Button>(true);
         }
 
-        private AttitudeSensor _activeAttitude;
-
         private void EnableNativeGyro()
         {
-            // SAFE New Input System AttitudeSensor:
-            // Prefer AndroidGameRotationVector (zero magnetometer/Cardboard-magnet drift!) over generic AttitudeSensor.
+            // Use Unity's native C++ Input.gyro (with activeInputHandler = 2 Both):
+            // Unlike InputSystem.AttitudeSensor (which has a Unity AndroidSensors.cs bug that drops the sign of w!),
+            // UnityEngine.Input.gyro.attitude preserves all 4 quaternion components (x,y,z,w) cleanly on Android!
             try
             {
-                AttitudeSensor gameRot = null;
-                AttitudeSensor fallback = AttitudeSensor.current;
-                foreach (var dev in InputSystem.devices)
+                if (SystemInfo.supportsGyroscope)
                 {
-                    if (dev is AttitudeSensor sensor)
-                    {
-                        InputSystem.EnableDevice(sensor);
-                        if (sensor.layout != null && sensor.layout.Contains("GameRotationVector"))
-                            gameRot = sensor;
-                        else if (fallback == null)
-                            fallback = sensor;
-                    }
-                }
-                _activeAttitude = gameRot ?? fallback;
-                if (_activeAttitude != null)
-                {
-                    InputSystem.EnableDevice(_activeAttitude);
+                    UnityEngine.Input.gyro.enabled = true;
+                    UnityEngine.Input.gyro.updateInterval = 0.016f;
                     _usingNativeGyro = true;
                 }
             }
             catch (System.Exception ex)
             {
-                Debug.LogWarning($"[APOCALYPSE VR] AttitudeSensor unavailable, using touch look fallback: {ex.Message}");
+                Debug.LogWarning($"[APOCALYPSE VR] Legacy Input.gyro unavailable: {ex.Message}");
                 _usingNativeGyro = false;
             }
         }
@@ -426,49 +413,47 @@ namespace Apocalypse.VR
             }
             else if (_usingNativeGyro)
             {
-                var sensor = (_activeAttitude != null && _activeAttitude.enabled) ? _activeAttitude : AttitudeSensor.current;
-                if (sensor != null && !sensor.enabled)
-                    InputSystem.EnableDevice(sensor);
-
-                Quaternion g = sensor != null ? sensor.attitude.ReadValue() : Quaternion.identity;
+                // Native C++ Android Gyroscope (full 4-component x,y,z,w — ZERO w-clamping bug!)
+                Quaternion g = UnityEngine.Input.gyro.attitude;
                 if (g.x * g.x + g.y * g.y + g.z * g.z + g.w * g.w > 0.001f)
                 {
-                    // Unity InputSystem's CompensateRotationProcessor ALREADY rotates AttitudeSensor for Screen.orientation!
-                    // So in compensated space: Vector3.up = top of horizontal screen, Vector3.back = rear camera forward!
-                    Vector3 phoneUp = Vector3.up;
-                    if (!InputSystem.settings.compensateForScreenOrientation)
+                    // Standard Unity VR GyroToUnity: right-handed gyro -> left-handed Unity world
+                    Quaternion rawUnity = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(g.x, g.y, -g.z, -g.w);
+
+                    if (_needsInitialRecenter)
                     {
-                        phoneUp = Screen.orientation == ScreenOrientation.LandscapeRight
-                            ? Vector3.left
-                            : (Screen.orientation == ScreenOrientation.Portrait ? Vector3.up : Vector3.right);
-                    }
-
-                    Vector3 enuFwd = g * Vector3.back; // -Z = rear camera looking forward at the world
-                    Vector3 enuUp = g * phoneUp;       // +Y = top of the screen
-
-                    // Map Android ENU (East=X, North=Y, Up=Z) -> Unity World (East=X, Up=Y, North=Z)
-                    Vector3 unityFwd = new Vector3(enuFwd.x, enuFwd.z, enuFwd.y);
-                    Vector3 unityUp = new Vector3(enuUp.x, enuUp.z, enuUp.y);
-
-                    if (unityFwd.sqrMagnitude > 0.0001f && unityUp.sqrMagnitude > 0.0001f)
-                    {
-                        Quaternion unityGyro = Quaternion.LookRotation(unityFwd.normalized, unityUp.normalized);
-                        if (_needsInitialRecenter)
+                        // Auto-detect on frame 1 whether this Android OEM already compensated LandscapeLeft roll:
+                        Vector3 upAxis = rawUnity * Vector3.up;
+                        Vector3 rightAxis = rawUnity * Vector3.right;
+                        if (Mathf.Abs(rightAxis.y) > Mathf.Abs(upAxis.y) + 0.15f)
                         {
-                            Vector3 h = new Vector3(unityFwd.x, 0f, unityFwd.z);
-                            if (h.sqrMagnitude > 0.001f)
-                            {
-                                float initYaw = Mathf.Atan2(h.x, h.z) * Mathf.Rad2Deg;
-                                _yawOffset = Quaternion.Euler(0f, -initYaw, 0f);
-                            }
-                            _needsInitialRecenter = false;
+                            // OEM returned uncompensated portrait axes while held in Landscape -> fix 90° Z cleanly!
+                            _gyroScreenFix = rightAxis.y > 0f
+                                ? Quaternion.Euler(0f, 0f, -90f)
+                                : Quaternion.Euler(0f, 0f, 90f);
                         }
-                        targetRot = Quaternion.Euler(0f, _touchYaw, 0f) * (_yawOffset * unityGyro) * Quaternion.Euler(_touchPitch, 0f, 0f);
+                        else if (upAxis.y < -0.5f)
+                        {
+                            _gyroScreenFix = Quaternion.Euler(0f, 0f, 180f);
+                        }
+                        else
+                        {
+                            _gyroScreenFix = Quaternion.identity;
+                        }
+
+                        Quaternion fixedInit = rawUnity * _gyroScreenFix;
+                        Vector3 initFwd = fixedInit * Vector3.forward;
+                        Vector3 h = new Vector3(initFwd.x, 0f, initFwd.z);
+                        if (h.sqrMagnitude > 0.001f)
+                        {
+                            float initYaw = Mathf.Atan2(h.x, h.z) * Mathf.Rad2Deg;
+                            _yawOffset = Quaternion.Euler(0f, -initYaw, 0f);
+                        }
+                        _needsInitialRecenter = false;
                     }
-                    else
-                    {
-                        targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
-                    }
+
+                    Quaternion unityGyro = rawUnity * _gyroScreenFix;
+                    targetRot = Quaternion.Euler(0f, _touchYaw, 0f) * (_yawOffset * unityGyro) * Quaternion.Euler(_touchPitch, 0f, 0f);
                 }
                 else
                 {
