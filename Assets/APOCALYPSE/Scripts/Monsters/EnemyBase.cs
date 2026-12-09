@@ -46,7 +46,11 @@ namespace Apocalypse.Monsters
         private Vector3 _roamGoal;
         private float _nextRoamPick;
         private Vector3 _smoothedMoveDir = Vector3.forward;
+        private Vector3 _lastProgressPos;
+        private float _stuckTimer;
+        private float _unstuckSideSign = 1f;
         private static readonly Collider[] _overlapBuf = new Collider[12];
+        private static readonly RaycastHit[] _castBuf = new RaycastHit[8];
 
         // Exploding gore zombie state
         private bool _exploding;
@@ -146,6 +150,9 @@ namespace Apocalypse.Monsters
             _despawnAt = -1f;
             _attackCooldownMul = 1f;
             _smoothedMoveDir = Vector3.zero;
+            _lastProgressPos = transform.position;
+            _stuckTimer = 0f;
+            _unstuckSideSign = Random.value < 0.5f ? 1f : -1f;
             transform.localScale = _baseScale;
             _stumblePhase = Random.Range(0f, Mathf.PI * 2f);
             _nextMoanTime = Time.time + Random.Range(2f, 5.5f);
@@ -315,15 +322,24 @@ namespace Apocalypse.Monsters
             return true;
         }
 
-        private bool IsPathBlocked(Vector3 origin, Vector3 dir, float checkDist)
+        private bool IsPathBlocked(Vector3 origin, Vector3 dir, float checkDist, out Vector3 hitNormal)
         {
-            var hits = Physics.SphereCastAll(origin, 0.44f, dir, checkDist, ~0, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < hits.Length; i++)
+            hitNormal = Vector3.zero;
+            int hits = Physics.SphereCastNonAlloc(origin, 0.40f, dir, _castBuf, checkDist, ~0, QueryTriggerInteraction.Ignore);
+            float closest = float.MaxValue;
+            bool blocked = false;
+            for (int i = 0; i < hits; i++)
             {
-                if (IsSolidObstacle(hits[i].collider))
-                    return true;
+                if (!IsSolidObstacle(_castBuf[i].collider)) continue;
+                if (_castBuf[i].distance < closest)
+                {
+                    closest = _castBuf[i].distance;
+                    hitNormal = _castBuf[i].normal;
+                    hitNormal.y = 0f;
+                    blocked = true;
+                }
             }
-            return false;
+            return blocked;
         }
 
         private void MoveWithObstacleAvoidance(Vector3 desiredDir, float speed)
@@ -332,37 +348,60 @@ namespace Apocalypse.Monsters
             if (desiredDir.sqrMagnitude < 0.001f) return;
             desiredDir.Normalize();
 
+            // Anti-stuck watchdog: if zombie barely moved over 1.1s, flip lateral unstuck direction so it NEVER freezes!
+            if ((transform.position - _lastProgressPos).sqrMagnitude > 0.09f)
+            {
+                _lastProgressPos = transform.position;
+                _stuckTimer = 0f;
+            }
+            else
+            {
+                _stuckTimer += Time.deltaTime;
+                if (_stuckTimer > 1.1f)
+                {
+                    _unstuckSideSign = -_unstuckSideSign;
+                    _stuckTimer = 0f;
+                    _lastProgressPos = transform.position;
+                }
+            }
+
             Vector3 probeOrigin = transform.position + Vector3.up * 0.9f;
             Vector3 chosenDir = desiredDir;
 
-            if (IsPathBlocked(probeOrigin, desiredDir, 1.35f))
+            if (IsPathBlocked(probeOrigin, desiredDir, 1.25f, out Vector3 normal))
             {
-                // Steer smoothly around cars, barricades, braziers, and ruins so zombies NEVER clip through!
-                float[] angles = { 30f, -30f, 58f, -58f, 88f, -88f, 118f, -118f };
-                bool found = false;
-                for (int i = 0; i < angles.Length; i++)
+                // Smooth tangent wall-slide first, then multi-angle steering (zero heap allocs!)
+                Vector3 slide = Vector3.ProjectOnPlane(desiredDir, normal.sqrMagnitude > 0.001f ? normal.normalized : Vector3.right);
+                slide.y = 0f;
+                if (slide.sqrMagnitude > 0.05f && !IsPathBlocked(probeOrigin, slide.normalized, 1.1f, out _))
                 {
-                    Vector3 cand = Quaternion.Euler(0f, angles[i], 0f) * desiredDir;
-                    if (!IsPathBlocked(probeOrigin, cand, 1.35f))
-                    {
-                        chosenDir = cand;
-                        found = true;
-                        break;
-                    }
+                    chosenDir = slide.normalized;
                 }
-                if (!found)
-                    chosenDir = Quaternion.Euler(0f, 95f, 0f) * desiredDir;
+                else
+                {
+                    float s = _unstuckSideSign;
+                    float[] angles = { 35f * s, -35f * s, 68f * s, -68f * s, 100f * s, -100f * s };
+                    bool found = false;
+                    for (int i = 0; i < angles.Length; i++)
+                    {
+                        Vector3 cand = Quaternion.Euler(0f, angles[i], 0f) * desiredDir;
+                        if (!IsPathBlocked(probeOrigin, cand, 1.15f, out _))
+                        {
+                            chosenDir = cand;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                        chosenDir = Quaternion.Euler(0f, 90f * s, 0f) * desiredDir;
+                }
             }
 
             if (_smoothedMoveDir.sqrMagnitude < 0.001f) _smoothedMoveDir = chosenDir;
-            _smoothedMoveDir = Vector3.Slerp(_smoothedMoveDir, chosenDir, 9f * Time.deltaTime).normalized;
+            _smoothedMoveDir = Vector3.Slerp(_smoothedMoveDir, chosenDir, 10f * Time.deltaTime).normalized;
 
             float step = speed * Time.deltaTime;
-            if (!IsPathBlocked(probeOrigin, _smoothedMoveDir, step + 0.35f))
-            {
-                transform.position += _smoothedMoveDir * step;
-            }
-
+            transform.position += _smoothedMoveDir * step;
             ResolveSolidOverlaps();
 
             if (_smoothedMoveDir.sqrMagnitude > 0.001f)

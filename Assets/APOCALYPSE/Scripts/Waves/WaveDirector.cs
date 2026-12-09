@@ -116,7 +116,7 @@ namespace Apocalypse.Waves
                 1 => 4,
                 2 => 8,
                 3 => 13,
-                _ => Mathf.Min(22, 13 + (CurrentWave - 3) * 3)
+                _ => Mathf.Min(20, 13 + (CurrentWave - 3) * 3)
             };
 
             float spawnInterval = CurrentWave switch
@@ -124,8 +124,15 @@ namespace Apocalypse.Waves
                 1 => 4.4f,
                 2 => 2.6f,
                 3 => 1.7f,
-                _ => Mathf.Max(0.9f, 1.7f - (CurrentWave - 3) * 0.16f)
+                _ => Mathf.Max(0.95f, 1.7f - (CurrentWave - 3) * 0.16f)
             };
+
+            // FINAL 30 SECONDS SURGE: dramatically more zombies rush in during the last 30s of every wave!
+            if (WaveRemainingSeconds <= 30f)
+            {
+                maxActive = Mathf.Min(26, maxActive + (CurrentWave <= 1 ? 5 : 7));
+                spawnInterval = Mathf.Max(0.55f, spawnInterval * 0.50f);
+            }
 
             if (spawner != null && spawner.ActiveCount < maxActive && Time.time >= _nextSpawnTime)
             {

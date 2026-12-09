@@ -84,7 +84,7 @@ PlayerSettings:
   androidFullscreenMode: 1
   androidAutoRotationBehavior: 1
   androidPredictiveBackSupport: 1
-  androidApplicationEntry: 2
+  androidApplicationEntry: 1
   defaultIsNativeResolution: 1
   macRetinaSupport: 1
   runInBackground: 0
@@ -358,37 +358,43 @@ PlayerSettings:
   - m_BuildTarget: Android
     m_Icons:
     - m_Textures:
-      - {fileID: 2800000, guid: 1f6bf9082a266804d82492da7c6d26f8, type: 3}
+      - {fileID: 2800000, guid: 4cc20c89d92c8d348bb012893d0c7873, type: 3}
+      - {fileID: 2800000, guid: 0d82fd87058e81d4192401ada0c098ba, type: 3}
       m_Width: 432
       m_Height: 432
       m_Kind: 2
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: 1f6bf9082a266804d82492da7c6d26f8, type: 3}
+      - {fileID: 2800000, guid: 4cc20c89d92c8d348bb012893d0c7873, type: 3}
+      - {fileID: 2800000, guid: 0d82fd87058e81d4192401ada0c098ba, type: 3}
       m_Width: 324
       m_Height: 324
       m_Kind: 2
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: 1f6bf9082a266804d82492da7c6d26f8, type: 3}
+      - {fileID: 2800000, guid: 4cc20c89d92c8d348bb012893d0c7873, type: 3}
+      - {fileID: 2800000, guid: 0d82fd87058e81d4192401ada0c098ba, type: 3}
       m_Width: 216
       m_Height: 216
       m_Kind: 2
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: 1f6bf9082a266804d82492da7c6d26f8, type: 3}
+      - {fileID: 2800000, guid: 4cc20c89d92c8d348bb012893d0c7873, type: 3}
+      - {fileID: 2800000, guid: 0d82fd87058e81d4192401ada0c098ba, type: 3}
       m_Width: 162
       m_Height: 162
       m_Kind: 2
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: 1f6bf9082a266804d82492da7c6d26f8, type: 3}
+      - {fileID: 2800000, guid: 4cc20c89d92c8d348bb012893d0c7873, type: 3}
+      - {fileID: 2800000, guid: 0d82fd87058e81d4192401ada0c098ba, type: 3}
       m_Width: 108
       m_Height: 108
       m_Kind: 2
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: 1f6bf9082a266804d82492da7c6d26f8, type: 3}
+      - {fileID: 2800000, guid: 4cc20c89d92c8d348bb012893d0c7873, type: 3}
+      - {fileID: 2800000, guid: 0d82fd87058e81d4192401ada0c098ba, type: 3}
       m_Width: 81
       m_Height: 81
       m_Kind: 2
@@ -397,7 +403,10 @@ PlayerSettings:
   m_BuildTargetShaderSettings: []
   m_BuildTargetGraphicsJobs: []
   m_BuildTargetGraphicsJobMode: []
-  m_BuildTargetGraphicsAPIs: []
+  m_BuildTargetGraphicsAPIs:
+  - m_BuildTarget: AndroidPlayer
+    m_APIs: 0b000000i
+    m_Automatic: 0
   m_DefaultShaderChunkSizeInMB: 16
   m_DefaultShaderChunkCount: 0
   openGLRequireES31: 0
@@ -422,7 +431,7 @@ PlayerSettings:
   enableInternalProfiler: 0
   logObjCUncaughtExceptions: 1
   enableCrashReportAPI: 0
-  cameraUsageDescription: Cardboard SDK requires camera permission to read the QR code (required to get the encoded device parameters).
+  cameraUsageDescription: APOCALYPSE VR
   locationUsageDescription: 
   microphoneUsageDescription: 
   bluetoothUsageDescription: 

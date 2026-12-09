@@ -164,41 +164,72 @@ namespace Apocalypse.Weapons
             RaiseAmmo();
         }
 
+        private static readonly RaycastHit[] _shotHits = new RaycastHit[24];
+
         private bool FireHitscan(Vector3 origin, Vector3 direction, LayerMask mask, out Vector3 hitPoint)
         {
-            hitPoint = origin + direction * definition.Range;
-            float range = definition.Range;
+            // Long-range tactical rifle reach (150m+ across the entire map!)
+            float range = Mathf.Max(150f, definition.Range);
+            hitPoint = origin + direction * range;
 
-            bool hitSomething = Physics.Raycast(origin, direction, out RaycastHit hit, range, mask,
-                QueryTriggerInteraction.Collide);
-            if (!hitSomething || hit.collider.GetComponentInParent<IDamageable>() == null)
+            // 1) Precise raycast pass — find closest zombie along the aim line (ignore invisible bounding edges of low street props)
+            if (TryFindZombieHit(origin, direction, 0f, range, mask, out RaycastHit bestHit, out IDamageable bestDmg))
             {
-                // Generous bullet magnetism against zombies so moving targets register reliably
-                if (Physics.SphereCast(origin, 0.22f, direction, out RaycastHit sphereHit, range, mask,
-                        QueryTriggerInteraction.Collide)
-                    && sphereHit.collider.GetComponentInParent<IDamageable>() != null)
-                {
-                    hit = sphereHit;
-                    hitSomething = true;
-                }
+                hitPoint = bestHit.point;
+                bestDmg.ApplyDamage(definition.Damage * 2.2f, bestHit.point, direction);
+                return true;
             }
 
-            if (hitSomething)
+            // 2) Generous bullet-magnetism SphereCast pass (0.34m radius) so moving & distant zombies ALWAYS register hits!
+            if (TryFindZombieHit(origin, direction, 0.34f, range, mask, out RaycastHit magHit, out IDamageable magDmg))
             {
-                hitPoint = hit.point;
-                var damageable = hit.collider.GetComponentInParent<IDamageable>();
-                if (damageable != null)
-                {
-                    // High-impact tactical rifle damage (2.2x boost)
-                    damageable.ApplyDamage(definition.Damage * 2.2f, hit.point, direction);
-                    return true;
-                }
+                hitPoint = magHit.point;
+                magDmg.ApplyDamage(definition.Damage * 2.2f, magHit.point, direction);
+                return true;
+            }
 
+            // 3) Environment impact fallback (sparks / explosion)
+            if (Physics.Raycast(origin, direction, out RaycastHit envHit, range, mask, QueryTriggerInteraction.Ignore))
+            {
+                hitPoint = envHit.point;
                 if (definition.ExplosionRadius > 0f)
-                    ApplyExplosion(hit.point);
+                    ApplyExplosion(envHit.point);
             }
 
             return false;
+        }
+
+        private static bool TryFindZombieHit(Vector3 origin, Vector3 direction, float sphereRadius, float range,
+            LayerMask mask, out RaycastHit bestHit, out IDamageable bestDmg)
+        {
+            bestHit = default;
+            bestDmg = null;
+
+            int count = sphereRadius <= 0.001f
+                ? Physics.RaycastNonAlloc(origin, direction, _shotHits, range, mask, QueryTriggerInteraction.Collide)
+                : Physics.SphereCastNonAlloc(origin, sphereRadius, direction, _shotHits, range, mask, QueryTriggerInteraction.Collide);
+
+            float closestDist = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                var h = _shotHits[i];
+                if (h.collider == null) continue;
+                var dmg = h.collider.GetComponentInParent<IDamageable>();
+                if (dmg == null) continue;
+
+                // Prefer living enemies cleanly
+                var enemy = h.collider.GetComponentInParent<EnemyBase>();
+                if (enemy != null && !enemy.IsAlive) continue;
+
+                if (h.distance < closestDist)
+                {
+                    closestDist = h.distance;
+                    bestHit = h;
+                    bestDmg = dmg;
+                }
+            }
+
+            return bestDmg != null;
         }
 
         private void ApplyExplosion(Vector3 point)

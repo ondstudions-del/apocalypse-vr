@@ -132,8 +132,11 @@ namespace Apocalypse.UI
             _healFlash = 1f;
         }
 
+        private int _surgeAnnouncedWave = -1;
+
         private void OnWaveStarted(int wave)
         {
+            _surgeAnnouncedWave = -1;
             string diff = Waves.WaveDirector.GetDifficultyLabel(wave);
             ShowBanner($"OLEADA {wave}", $"DIFICULTAD: {diff}  ·  SOBREVIVE 02:00", new Color(0.95f, 0.16f, 0.12f), 3.2f);
             UpdateWaveBadge(wave, diff);
@@ -149,11 +152,16 @@ namespace Apocalypse.UI
             int total = Mathf.CeilToInt(Mathf.Max(0f, remaining));
             int mins = total / 60;
             int secs = total % 60;
+            if (remaining > 0.5f && remaining <= 30f && _surgeAnnouncedWave != wave)
+            {
+                _surgeAnnouncedWave = wave;
+                ShowBanner("¡HORDA FINAL!", "ÚLTIMOS 30 SEGUNDOS  ·  ¡VIENEN MÁS ZOMBIES!", new Color(1f, 0.2f, 0.12f), 3.0f);
+            }
             if (_waveTimerText != null)
             {
                 _waveTimerText.text = $"{mins:00}:{secs:00}";
-                _waveTimerText.color = remaining <= 15f
-                    ? new Color(1f, 0.35f, 0.25f)
+                _waveTimerText.color = remaining <= 30f
+                    ? new Color(1f, 0.28f, 0.20f)
                     : new Color(0.96f, 0.93f, 0.86f);
             }
             UpdateWaveBadge(wave, diffLabel);

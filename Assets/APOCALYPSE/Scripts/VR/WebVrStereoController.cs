@@ -3,6 +3,7 @@ using Apocalypse.Core;
 using Apocalypse.Monsters;
 using Apocalypse.Player;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -112,11 +113,19 @@ namespace Apocalypse.VR
 
         private void EnableNativeGyro()
         {
-            if (SystemInfo.supportsGyroscope)
+            // SAFE New Input System AttitudeSensor (NEVER touches legacy UnityEngine.Input.gyro which crashes on activeInputHandler=1!)
+            try
             {
-                UnityEngine.Input.gyro.enabled = true;
-                UnityEngine.Input.gyro.updateInterval = 0.016f;
-                _usingNativeGyro = true;
+                if (AttitudeSensor.current != null)
+                {
+                    InputSystem.EnableDevice(AttitudeSensor.current);
+                    _usingNativeGyro = true;
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning($"[APOCALYPSE VR] AttitudeSensor unavailable, using touch look fallback: {ex.Message}");
+                _usingNativeGyro = false;
             }
         }
 
@@ -307,6 +316,18 @@ namespace Apocalypse.VR
             if (_playerLook != null)
                 _playerLook.SetVrMode(true);
 
+            // Native touch-drag 360° + up/down look fallback on Android/iOS (works even on phones without gyro)
+            var ts = Touchscreen.current;
+            if (ts != null && ts.primaryTouch.press.isPressed)
+            {
+                Vector2 td = ts.primaryTouch.delta.ReadValue();
+                if (td.sqrMagnitude > 0.25f)
+                {
+                    _touchYaw += td.x * 0.22f;
+                    _touchPitch = Mathf.Clamp(_touchPitch - td.y * 0.18f, -85f, 85f);
+                }
+            }
+
             // Compute final 360° + full up/down head orientation
             Quaternion targetRot;
             if (_hasWebQuat)
@@ -316,17 +337,24 @@ namespace Apocalypse.VR
                 Quaternion touchRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
                 targetRot = touchRot * baseGyro;
             }
-            else if (_usingNativeGyro && UnityEngine.Input.gyro.enabled)
+            else if (_usingNativeGyro && AttitudeSensor.current != null && AttitudeSensor.current.enabled)
             {
-                // Native Android/iOS gyroscope attitude -> Unity landscape world space (full 360° + up/down!)
-                Quaternion g = UnityEngine.Input.gyro.attitude;
-                Quaternion unityGyro = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(g.x, g.y, -g.z, -g.w);
-                if (_needsInitialRecenter)
+                // Native Android/iOS AttitudeSensor -> Unity landscape world space (full 360° + up/down, crash-free!)
+                Quaternion g = AttitudeSensor.current.attitude.ReadValue();
+                if (g.x * g.x + g.y * g.y + g.z * g.z + g.w * g.w > 0.001f)
                 {
-                    _yawOffset = Quaternion.Euler(0f, -unityGyro.eulerAngles.y, 0f);
-                    _needsInitialRecenter = false;
+                    Quaternion unityGyro = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(g.x, g.y, -g.z, -g.w);
+                    if (_needsInitialRecenter)
+                    {
+                        _yawOffset = Quaternion.Euler(0f, -unityGyro.eulerAngles.y, 0f);
+                        _needsInitialRecenter = false;
+                    }
+                    targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f) * (_yawOffset * unityGyro);
                 }
-                targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f) * (_yawOffset * unityGyro);
+                else
+                {
+                    targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
+                }
             }
             else
             {

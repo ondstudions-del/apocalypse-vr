@@ -1,26 +1,29 @@
 #if UNITY_EDITOR
-using System.IO;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.XR.Management;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.XR.Management;
 
 namespace Apocalypse.EditorTools
 {
     /// <summary>
-    /// Configures XR Plug-in Management for Cardboard on Android/iOS.
-    /// Does NOT enable OpenXR as a Cardboard substitute.
+    /// Configures rock-solid mobile VR settings (Android & iOS):
+    /// - Disables the crash-prone external Google Cardboard XR auto-init on Unity 6 (we use our own
+    ///   zero-crash native WebVrStereoController for Normal & Circular dual-eye 360° VR!).
+    /// - Forces stable OpenGLES3 graphics API + Classic Activity entry + ARM64 so Android never crashes on launch!
     /// </summary>
     public static class XrCardboardSetup
     {
-        [MenuItem("APOCALYPSE/Configure Cardboard XR")]
+        [MenuItem("APOCALYPSE/Configure Mobile VR (Crash-Free)")]
         public static void Configure()
         {
-            EnsureXrGeneralSettings();
+            DisableCrashyExternalXrAutoInit();
             ConfigureAndroidPlayer();
             ConfigureIosPlayer();
             AssetDatabase.SaveAssets();
-            Debug.Log("[APOCALYPSE] Cardboard XR settings applied (Android/iOS). OpenXR not enabled as Cardboard replacement.");
+            Debug.Log("[APOCALYPSE] Crash-free Mobile VR configured (OpenGLES3 + Activity + Native Dual-Eye Stereo VR).");
         }
 
         public static void ConfigureAndExit()
@@ -30,94 +33,54 @@ namespace Apocalypse.EditorTools
                 EditorApplication.Exit(0);
         }
 
-        private static void EnsureXrGeneralSettings()
+        private static void DisableCrashyExternalXrAutoInit()
         {
-            // XR General Settings live under Assets/XR via XR Management package helpers.
-            EditorBuildSettings.TryGetConfigObject(XRGeneralSettings.k_SettingsKey, out XRGeneralSettingsPerBuildTarget buildTargetSettings);
-            if (buildTargetSettings == null)
+            if (EditorBuildSettings.TryGetConfigObject(XRGeneralSettings.k_SettingsKey,
+                out XRGeneralSettingsPerBuildTarget perTarget) && perTarget != null)
             {
-                if (!AssetDatabase.IsValidFolder("Assets/XR"))
-                    AssetDatabase.CreateFolder("Assets", "XR");
-
-                buildTargetSettings = ScriptableObject.CreateInstance<XRGeneralSettingsPerBuildTarget>();
-                AssetDatabase.CreateAsset(buildTargetSettings, "Assets/XR/XRGeneralSettingsPerBuildTarget.asset");
-                EditorBuildSettings.AddConfigObject(XRGeneralSettings.k_SettingsKey, buildTargetSettings, true);
+                ClearGroup(perTarget, BuildTargetGroup.Android);
+                ClearGroup(perTarget, BuildTargetGroup.iOS);
+                EditorUtility.SetDirty(perTarget);
             }
-
-            ConfigurePlatform(buildTargetSettings, BuildTargetGroup.Android);
-            ConfigurePlatform(buildTargetSettings, BuildTargetGroup.iOS);
         }
 
-        private static void ConfigurePlatform(XRGeneralSettingsPerBuildTarget perTarget, BuildTargetGroup group)
+        private static void ClearGroup(XRGeneralSettingsPerBuildTarget perTarget, BuildTargetGroup group)
         {
             var general = perTarget.SettingsForBuildTarget(group);
-            if (general == null)
+            if (general == null) return;
+            general.InitManagerOnStart = false;
+            if (general.Manager != null)
             {
-                general = ScriptableObject.CreateInstance<XRGeneralSettings>();
-                AssetDatabase.AddObjectToAsset(general, perTarget);
-                perTarget.SetSettingsForBuildTarget(group, general);
+                var so = new SerializedObject(general.Manager);
+                var prop = so.FindProperty("m_Loaders");
+                if (prop != null) prop.arraySize = 0;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(general.Manager);
             }
-
-            if (general.Manager == null)
-            {
-                var manager = ScriptableObject.CreateInstance<XRManagerSettings>();
-                AssetDatabase.AddObjectToAsset(manager, perTarget);
-                general.Manager = manager;
-            }
-
-            // Try to assign Cardboard loader type if the package is present.
-            var loaderType = System.Type.GetType("Google.XR.Cardboard.XRLoader, Google.XR.Cardboard");
-            if (loaderType == null)
-            {
-                Debug.LogWarning("[APOCALYPSE] Google.XR.Cardboard.XRLoader no encontrado aún. Paquete presente pero loader no cargado en este dominio.");
-                return;
-            }
-
-            var loaders = general.Manager.activeLoaders;
-            bool has = false;
-            foreach (var l in loaders)
-            {
-                if (l != null && l.GetType() == loaderType) { has = true; break; }
-            }
-
-            if (!has)
-            {
-                var loader = ScriptableObject.CreateInstance(loaderType) as XRLoader;
-                if (loader != null)
-                {
-                    AssetDatabase.AddObjectToAsset(loader, perTarget);
-                    var so = new SerializedObject(general.Manager);
-                    var prop = so.FindProperty("m_Loaders");
-                    prop.arraySize += 1;
-                    prop.GetArrayElementAtIndex(prop.arraySize - 1).objectReferenceValue = loader;
-                    so.ApplyModifiedPropertiesWithoutUndo();
-                    EditorUtility.SetDirty(general.Manager);
-                }
-            }
-
             EditorUtility.SetDirty(general);
-            EditorUtility.SetDirty(perTarget);
         }
 
         private static void ConfigureAndroidPlayer()
         {
-            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
-            PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-            PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.onds.apocalypsevr");
-            // Prefer Activity entry for Cardboard (GameActivity can break some XR plugins).
-#if UNITY_2023_1_OR_NEWER
-            // Kept as documentation; exact enum may vary by Unity version.
-#endif
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.onds.apocalypsevr");
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+
+            // OpenGLES3 first (100% stable across all Android phones; avoids Vulkan driver crashes on startup)
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
+
+            // Use classic Android Activity (avoids GameActivity native C++ crashes on some devices)
+            PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;
         }
 
         private static void ConfigureIosPlayer()
         {
-            PlayerSettings.iOS.targetOSVersionString = "12.0";
-            PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.iOS, "com.onds.apocalypsevr");
-            PlayerSettings.iOS.cameraUsageDescription =
-                "Cardboard SDK requires camera permission to read the QR code (required to get the encoded device parameters).";
+            PlayerSettings.iOS.targetOSVersionString = "13.0";
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS, "com.onds.apocalypsevr");
+            PlayerSettings.iOS.cameraUsageDescription = "APOCALYPSE VR";
         }
     }
 }

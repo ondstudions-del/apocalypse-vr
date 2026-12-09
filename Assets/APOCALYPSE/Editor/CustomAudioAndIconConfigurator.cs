@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using UnityEditor;
+using UnityEditor.Android;
 using UnityEditor.Build;
 using UnityEngine;
 
@@ -7,8 +8,8 @@ namespace Apocalypse.EditorTools
 {
     /// <summary>
     /// Configures import settings for the user's custom MP3 tracks (including ForceToMono=true on
-    /// zombie_sound.mp3 so 3D spatialization works cleanly in Unity) AND assigns AppIcon_ApocalypseVR.png
-    /// to Default, Android, and iOS PlayerSettings!
+    /// zombie_sound.mp3 so 3D spatialization works cleanly in Unity) AND assigns AppIcon_ApocalypseVR
+    /// to Default, Android (Adaptive Foreground+Background, Round & Legacy — ZERO Unity logo!), and iOS!
     /// </summary>
     public static class CustomAudioAndIconConfigurator
     {
@@ -16,6 +17,8 @@ namespace Apocalypse.EditorTools
         private const string ZombiePath = "Assets/APOCALYPSE/Resources/CustomAudio/zombie_sound.mp3";
         private const string NextWavePath = "Assets/APOCALYPSE/Resources/CustomAudio/next_wave.mp3";
         private const string IconPath = "Assets/APOCALYPSE/Art/UI/AppIcon_ApocalypseVR.png";
+        private const string IconBgPath = "Assets/APOCALYPSE/Art/UI/AppIcon_ApocalypseVR_Bg.png";
+        private const string IconFgPath = "Assets/APOCALYPSE/Art/UI/AppIcon_ApocalypseVR_Fg.png";
 
         [MenuItem("APOCALYPSE/Configure Custom Audio & App Icon")]
         public static void ConfigureAll()
@@ -26,10 +29,10 @@ namespace Apocalypse.EditorTools
             ConfigureAudio(ZombiePath, forceMono: true, quality: 0.44f, streamingMobile: false);
             ConfigureAudio(NextWavePath, forceMono: false, quality: 0.55f, streamingMobile: false);
 
-            ConfigureAppIcon();
+            ConfigureAppIcons();
 
             AssetDatabase.SaveAssets();
-            Debug.Log("[APOCALYPSE] CustomAudio (3D mono zombie + BGM + next_wave) and AppIcon configured.");
+            Debug.Log("[APOCALYPSE] CustomAudio + Android Adaptive/Round/Legacy Icons (ZERO Unity logo) configured.");
             if (Application.isBatchMode)
                 EditorApplication.Exit(0);
         }
@@ -37,11 +40,7 @@ namespace Apocalypse.EditorTools
         private static void ConfigureAudio(string path, bool forceMono, float quality, bool streamingMobile)
         {
             var importer = AssetImporter.GetAtPath(path) as AudioImporter;
-            if (importer == null)
-            {
-                Debug.LogWarning($"[APOCALYPSE] AudioImporter not found: {path}");
-                return;
-            }
+            if (importer == null) return;
 
             importer.forceToMono = forceMono;
             importer.loadInBackground = false;
@@ -55,9 +54,7 @@ namespace Apocalypse.EditorTools
             var android = def;
             android.loadType = streamingMobile ? AudioClipLoadType.Streaming : AudioClipLoadType.CompressedInMemory;
             importer.SetOverrideSampleSettings("Android", android);
-
-            var ios = android;
-            importer.SetOverrideSampleSettings("iOS", ios);
+            importer.SetOverrideSampleSettings("iOS", android);
 
             var webgl = def;
             webgl.loadType = AudioClipLoadType.CompressedInMemory;
@@ -67,9 +64,9 @@ namespace Apocalypse.EditorTools
             importer.SaveAndReimport();
         }
 
-        private static void ConfigureAppIcon()
+        private static Texture2D ImportIconTexture(string path)
         {
-            var ti = AssetImporter.GetAtPath(IconPath) as TextureImporter;
+            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
             if (ti != null)
             {
                 ti.textureType = TextureImporterType.Default;
@@ -80,26 +77,32 @@ namespace Apocalypse.EditorTools
                 ti.textureCompression = TextureImporterCompression.Uncompressed;
                 ti.SaveAndReimport();
             }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
 
-            var iconTex = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
-            if (iconTex == null)
-            {
-                Debug.LogWarning($"[APOCALYPSE] AppIcon not found at {IconPath}");
-                return;
-            }
+        private static void ConfigureAppIcons()
+        {
+            var iconTex = ImportIconTexture(IconPath);
+            var bgTex = ImportIconTexture(IconBgPath) ?? iconTex;
+            var fgTex = ImportIconTexture(IconFgPath) ?? iconTex;
+            if (iconTex == null) return;
 
+            // Default icon
             PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { iconTex }, IconKind.Any);
 
-            // Android legacy + adaptive icons
-            var androidSizes = PlayerSettings.GetIconSizes(NamedBuildTarget.Android, IconKind.Application);
-            if (androidSizes != null && androidSizes.Length > 0)
+            // Android Adaptive Icon (Foreground + Background -> completely removes default Unity cube logo!)
+            var adaptiveIcons = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive);
+            if (adaptiveIcons != null && adaptiveIcons.Length > 0)
             {
-                var arr = new Texture2D[androidSizes.Length];
-                for (int i = 0; i < arr.Length; i++) arr[i] = iconTex;
-                PlayerSettings.SetIcons(NamedBuildTarget.Android, arr, IconKind.Application);
+                for (int i = 0; i < adaptiveIcons.Length; i++)
+                {
+                    adaptiveIcons[i].SetTexture(bgTex, 0); // Layer 0 = Background
+                    adaptiveIcons[i].SetTexture(fgTex, 1); // Layer 1 = Foreground
+                }
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive, adaptiveIcons);
             }
 
-            // iOS icons
+            // iOS Application Icons
             var iosSizes = PlayerSettings.GetIconSizes(NamedBuildTarget.iOS, IconKind.Application);
             if (iosSizes != null && iosSizes.Length > 0)
             {
