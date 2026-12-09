@@ -145,6 +145,15 @@ namespace Apocalypse.UI
             UpdateWaveBadge(wave, diff);
         }
 
+        public static void ShowPreWaveCountdown(int secondsRemaining)
+        {
+            if (_instance == null) return;
+            Color col = secondsRemaining <= 2
+                ? new Color(1f, 0.22f, 0.14f, 1f)
+                : new Color(1f, 0.84f, 0.25f, 1f);
+            _instance.ShowBanner($"{secondsRemaining}", "PREPÁRATE  ·  LA OLEADA 1 COMIENZA EN…", col, 0.95f);
+        }
+
         private void OnWaveCleared(int wave)
         {
             ShowBanner($"OLEADA {wave} COMPLETADA", "VIDA RESTAURADA AL 100%  ·  PREPÁRATE…", new Color(0.28f, 0.92f, 0.45f), 3.8f);
@@ -155,7 +164,7 @@ namespace Apocalypse.UI
             int total = Mathf.CeilToInt(Mathf.Max(0f, remaining));
             int mins = total / 60;
             int secs = total % 60;
-            if (remaining > 0.5f && remaining <= 30f && _surgeAnnouncedWave != wave)
+            if (remaining > 0.5f && remaining <= 30f && diffLabel != "PREPÁRATE" && _surgeAnnouncedWave != wave)
             {
                 _surgeAnnouncedWave = wave;
                 ShowBanner("¡HORDA FINAL!", "ÚLTIMOS 30 SEGUNDOS  ·  ¡VIENEN MÁS ZOMBIES!", new Color(1f, 0.2f, 0.12f), 3.0f);

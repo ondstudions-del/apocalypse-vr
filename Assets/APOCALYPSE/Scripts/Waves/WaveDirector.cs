@@ -30,6 +30,9 @@ namespace Apocalypse.Waves
         private float _nextWaveTime;
         private bool _waitingNextWave;
         private float _nextHudTick;
+        private bool _inInitialCountdown;
+        private float _initialCountdownRemaining;
+        private int _lastAnnouncedSecond = -1;
 
         public static WaveDirector Instance { get; private set; }
 
@@ -46,7 +49,12 @@ namespace Apocalypse.Waves
 
         private void Start()
         {
-            BeginWave(1);
+            // 5-second preparation countdown before Wave 1 starts!
+            _inInitialCountdown = true;
+            _initialCountdownRemaining = 5f;
+            _lastAnnouncedSecond = -1;
+            CurrentWave = 0;
+            WaveInProgress = false;
         }
 
         private void OnEnable()
@@ -83,6 +91,25 @@ namespace Apocalypse.Waves
 
             if (MapExplorerMode.Instance != null && MapExplorerMode.Instance.IsExploring)
                 return;
+
+            // 5-second countdown before Wave 1 starts (5, 4, 3, 2, 1 -> BeginWave(1))
+            if (_inInitialCountdown)
+            {
+                _initialCountdownRemaining -= Time.deltaTime;
+                int sec = Mathf.CeilToInt(Mathf.Max(0f, _initialCountdownRemaining));
+                if (sec > 0 && sec != _lastAnnouncedSecond)
+                {
+                    _lastAnnouncedSecond = sec;
+                    UI.CoDHorrorHudOverlay.ShowPreWaveCountdown(sec);
+                    GameEvents.RaiseWaveTimerUpdated(1, sec, "PREPÁRATE");
+                }
+                if (_initialCountdownRemaining <= 0f)
+                {
+                    _inInitialCountdown = false;
+                    BeginWave(1);
+                }
+                return;
+            }
 
             if (_waitingNextWave)
             {
