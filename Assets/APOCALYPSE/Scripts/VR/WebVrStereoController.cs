@@ -48,6 +48,7 @@ namespace Apocalypse.VR
         private bool _hasWebQuat;
         private Quaternion _webQuat = Quaternion.identity;
         private Quaternion _yawOffset = Quaternion.identity;
+        private Quaternion _lastYawRot = Quaternion.identity;
         private bool _needsInitialRecenter = true;
 
         private float _touchYaw;
@@ -399,28 +400,49 @@ namespace Apocalypse.VR
                 }
             }
 
-            // Compute final 360° + full up/down head orientation
+            // Compute final 360° + full up/down head orientation (ZERO gimbal lock, ZERO lag!)
             Quaternion targetRot;
             if (_hasWebQuat)
             {
-                // Combine gyro 3D quaternion with recenter yaw offset & optional touch-drag offset
-                Quaternion baseGyro = _yawOffset * _webQuat;
-                Quaternion touchRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
-                targetRot = touchRot * baseGyro;
+                // WebGL vr.html 3D quaternion (already screen-compensated)
+                targetRot = Quaternion.Euler(0f, _touchYaw, 0f) * (_yawOffset * _webQuat) * Quaternion.Euler(_touchPitch, 0f, 0f);
             }
             else if (_usingNativeGyro && AttitudeSensor.current != null && AttitudeSensor.current.enabled)
             {
-                // Native Android/iOS AttitudeSensor -> Unity landscape world space (full 360° + up/down, crash-free!)
+                // Native Android/iOS AttitudeSensor (ENU right-handed) -> Unity World (East=+X, Up=+Y, North=+Z)
+                // Properly compensated for LandscapeLeft / LandscapeRight / Portrait so UP=UP, DOWN=DOWN, 360° NEVER flips!
                 Quaternion g = AttitudeSensor.current.attitude.ReadValue();
                 if (g.x * g.x + g.y * g.y + g.z * g.z + g.w * g.w > 0.001f)
                 {
-                    Quaternion unityGyro = Quaternion.Euler(90f, 0f, 0f) * new Quaternion(g.x, g.y, -g.z, -g.w);
-                    if (_needsInitialRecenter)
+                    Vector3 phoneUp = Screen.orientation == ScreenOrientation.LandscapeRight
+                        ? Vector3.left
+                        : (Screen.orientation == ScreenOrientation.Portrait ? Vector3.up : Vector3.right);
+
+                    Vector3 enuFwd = g * Vector3.back; // -Z of phone = rear camera facing forward
+                    Vector3 enuUp = g * phoneUp;       // top of screen in current orientation
+
+                    Vector3 unityFwd = new Vector3(enuFwd.x, enuFwd.z, enuFwd.y);
+                    Vector3 unityUp = new Vector3(enuUp.x, enuUp.z, enuUp.y);
+
+                    if (unityFwd.sqrMagnitude > 0.0001f && unityUp.sqrMagnitude > 0.0001f)
                     {
-                        _yawOffset = Quaternion.Euler(0f, -unityGyro.eulerAngles.y, 0f);
-                        _needsInitialRecenter = false;
+                        Quaternion unityGyro = Quaternion.LookRotation(unityFwd.normalized, unityUp.normalized);
+                        if (_needsInitialRecenter)
+                        {
+                            Vector3 h = new Vector3(unityFwd.x, 0f, unityFwd.z);
+                            if (h.sqrMagnitude > 0.001f)
+                            {
+                                float initYaw = Mathf.Atan2(h.x, h.z) * Mathf.Rad2Deg;
+                                _yawOffset = Quaternion.Euler(0f, -initYaw, 0f);
+                            }
+                            _needsInitialRecenter = false;
+                        }
+                        targetRot = Quaternion.Euler(0f, _touchYaw, 0f) * (_yawOffset * unityGyro) * Quaternion.Euler(_touchPitch, 0f, 0f);
                     }
-                    targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f) * (_yawOffset * unityGyro);
+                    else
+                    {
+                        targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
+                    }
                 }
                 else
                 {
@@ -432,30 +454,24 @@ namespace Apocalypse.VR
                 targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
             }
 
-            // Apply yaw to Player root (so rifle/hands follow 360°!) and pitch/roll to camera
-            Vector3 e = targetRot.eulerAngles;
-            float pitch = e.x > 180f ? e.x - 360f : e.x;
-            pitch = Mathf.Clamp(pitch, -85f, 85f);
-            float roll = e.z > 180f ? e.z - 360f : e.z;
-            roll = Mathf.Clamp(roll, -35f, 35f);
+            // Pure quaternion yaw/pitch split:
+            // - ZERO Euler gimbal lock (can look straight UP, straight DOWN, and full 360° with ZERO flipping!)
+            // - ZERO Slerp lag (instant 1:1 head + player + rifle tracking!)
+            Vector3 worldFwd = targetRot * Vector3.forward;
+            Vector3 horizFwd = new Vector3(worldFwd.x, 0f, worldFwd.z);
+            if (horizFwd.sqrMagnitude > 0.0004f)
+                _lastYawRot = Quaternion.LookRotation(horizFwd.normalized, Vector3.up);
+
+            Quaternion localHeadRot = Quaternion.Inverse(_lastYawRot) * targetRot;
 
             if (_playerLook != null)
             {
-                _playerLook.transform.rotation = Quaternion.Slerp(
-                    _playerLook.transform.rotation,
-                    Quaternion.Euler(0f, e.y, 0f),
-                    18f * Time.deltaTime);
-                _mainCam.transform.localRotation = Quaternion.Slerp(
-                    _mainCam.transform.localRotation,
-                    Quaternion.Euler(pitch, 0f, roll),
-                    18f * Time.deltaTime);
+                _playerLook.transform.rotation = _lastYawRot;
+                _mainCam.transform.localRotation = localHeadRot;
             }
             else
             {
-                _mainCam.transform.rotation = Quaternion.Slerp(
-                    _mainCam.transform.rotation,
-                    Quaternion.Euler(pitch, e.y, roll),
-                    18f * Time.deltaTime);
+                _mainCam.transform.rotation = targetRot;
             }
 
             if (_rightEyeCam != null)
@@ -482,10 +498,15 @@ namespace Apocalypse.VR
             if (horizFwd.sqrMagnitude < 0.001f) horizFwd = Vector3.forward;
             horizFwd.Normalize();
 
-            // Gently follow horizontal yaw so menu stays centered in front of the player's eyes
-            Vector3 targetPos = _mainCam.transform.position + horizFwd * 2.35f;
-            rt.position = Vector3.Lerp(rt.position, targetPos, 3.5f * Time.unscaledDeltaTime);
-            rt.rotation = Quaternion.Slerp(rt.rotation, Quaternion.LookRotation(horizFwd, Vector3.up), 4.5f * Time.unscaledDeltaTime);
+            // Only recenter menu if player turns >42° away so gazing at buttons is rock-steady
+            Vector3 toMenu = (rt.position - _mainCam.transform.position);
+            toMenu.y = 0f;
+            if (toMenu.sqrMagnitude < 0.01f || Vector3.Angle(horizFwd, toMenu.normalized) > 42f)
+            {
+                Vector3 targetPos = _mainCam.transform.position + horizFwd * 2.35f;
+                rt.position = Vector3.Lerp(rt.position, targetPos, 10f * Time.unscaledDeltaTime);
+                rt.rotation = Quaternion.Slerp(rt.rotation, Quaternion.LookRotation(horizFwd, Vector3.up), 10f * Time.unscaledDeltaTime);
+            }
 
             if (_menuButtons == null) return;
             Button hovered = null;
