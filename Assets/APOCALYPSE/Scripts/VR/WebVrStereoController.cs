@@ -308,6 +308,72 @@ namespace Apocalypse.VR
             }
         }
 
+        /// <summary>Bluetooth controller joystick aim offset in degrees (x=yaw, y=pitch).</summary>
+        public static Vector2 BtAimAngles { get; private set; }
+
+        public static Vector3 GetAimDirection(Transform aimOrigin)
+        {
+            if (aimOrigin == null) return Vector3.forward;
+            if (BtAimAngles.sqrMagnitude < 0.0001f) return aimOrigin.forward;
+            return aimOrigin.rotation * Quaternion.Euler(-BtAimAngles.y, BtAimAngles.x, 0f) * Vector3.forward;
+        }
+
+        public static void ResetBtAim()
+        {
+            BtAimAngles = Vector2.zero;
+        }
+
+        private void UpdateBluetoothJoystickAim()
+        {
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            Vector2 stick = Vector2.zero;
+
+            var pad = Gamepad.current;
+            if (pad != null)
+            {
+                Vector2 ls = pad.leftStick.ReadValue();
+                Vector2 rs = pad.rightStick.ReadValue();
+                Vector2 dp = pad.dpad.ReadValue();
+                stick = ls.sqrMagnitude >= rs.sqrMagnitude ? ls : rs;
+                if (stick.sqrMagnitude < 0.02f && dp.sqrMagnitude > 0.02f)
+                    stick = dp;
+
+                if (pad.selectButton.wasPressedThisFrame || pad.leftStickButton.wasPressedThisFrame || pad.rightStickButton.wasPressedThisFrame)
+                    BtAimAngles = Vector2.zero;
+            }
+
+            // Fallback for generic Android Bluetooth mini VR controllers (VR Box / Shinecon / MOCUTE)
+            if (stick.sqrMagnitude < 0.02f)
+            {
+                float hx = UnityEngine.Input.GetAxisRaw("Horizontal");
+                float vy = UnityEngine.Input.GetAxisRaw("Vertical");
+                if (Mathf.Abs(hx) > 0.16f || Mathf.Abs(vy) > 0.16f)
+                    stick = new Vector2(hx, vy);
+            }
+
+            if (stick.magnitude > 0.16f)
+            {
+                const float speedDeg = 62f;
+                float nx = Mathf.Clamp(BtAimAngles.x + stick.x * speedDeg * dt, -26f, 26f);
+                float ny = Mathf.Clamp(BtAimAngles.y + stick.y * speedDeg * dt, -18f, 18f);
+                BtAimAngles = new Vector2(nx, ny);
+            }
+
+            // Move both stereo reticles smoothly with the Bluetooth joystick aim
+            float offX = (BtAimAngles.x / 26f) * 0.14f;
+            float offY = (BtAimAngles.y / 18f) * 0.20f;
+            if (_leftReticle != null)
+            {
+                var rt = _leftReticle.rectTransform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0.25f + offX, 0.5f + offY);
+            }
+            if (_rightReticle != null)
+            {
+                var rt = _rightReticle.rectTransform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0.75f + offX, 0.5f + offY);
+            }
+        }
+
         public static bool ShouldGazeAutoFire(Transform aimOrigin, LayerMask hitMask)
         {
             if (_instance == null || !_instance._vrEnabled || !_instance._autoFireEnabled || aimOrigin == null)
@@ -317,7 +383,8 @@ namespace Apocalypse.VR
                 return false;
 
             bool aimed = false;
-            if (Physics.SphereCast(aimOrigin.position, 0.36f, aimOrigin.forward, out RaycastHit hit, 48f, hitMask,
+            Vector3 dir = GetAimDirection(aimOrigin);
+            if (Physics.SphereCast(aimOrigin.position, 0.36f, dir, out RaycastHit hit, 48f, hitMask,
                     QueryTriggerInteraction.Collide))
             {
                 var enemy = hit.collider.GetComponentInParent<EnemyBase>();
@@ -541,6 +608,9 @@ namespace Apocalypse.VR
             Color retCol = _aimingAtZombie ? new Color(1f, 0.18f, 0.12f, 1f) : new Color(1f, 0.88f, 0.28f, 0.92f);
             if (_leftReticle != null) _leftReticle.color = retCol;
             if (_rightReticle != null) _rightReticle.color = retCol;
+
+            // Bluetooth controller joystick moves weapon & stereo reticles independently!
+            UpdateBluetoothJoystickAim();
 
             // Keep WorldSpace Main Menu comfortably centered at eye level in BOTH eyes + Gaze/Tap click!
             UpdateStereoMainMenu();

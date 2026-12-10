@@ -186,16 +186,19 @@ namespace Apocalypse.Weapons
                 _chargingHandle.localPosition = _chRestPos;
             }
 
+            Vector2 btAim = VR.WebVrStereoController.BtAimAngles;
+            Quaternion btRot = Quaternion.Euler(-btAim.y, btAim.x, 0f);
+
             if (_recoil > 0.01f)
             {
                 _recoil = Mathf.MoveTowards(_recoil, 0f, recoilRecover * Time.deltaTime);
-                _view.localRotation = _restLocal * Quaternion.Euler(-_recoil * 1.15f, Random.Range(-0.25f, 0.25f), 0f);
+                _view.localRotation = _restLocal * btRot * Quaternion.Euler(-_recoil * 1.15f, Random.Range(-0.25f, 0.25f), 0f);
                 _view.localPosition = _restPos + new Vector3(0f, _recoil * 0.003f, -_recoil * 0.016f);
             }
             else
             {
                 _view.localPosition = Vector3.Lerp(_view.localPosition, _restPos, 14f * Time.deltaTime);
-                _view.localRotation = Quaternion.Slerp(_view.localRotation, _restLocal, 12f * Time.deltaTime);
+                _view.localRotation = Quaternion.Slerp(_view.localRotation, _restLocal * btRot, 14f * Time.deltaTime);
             }
 
             if (Time.time > _flashUntil)
@@ -213,8 +216,9 @@ namespace Apocalypse.Weapons
             var cam = Camera.main;
             if (cam == null) return;
 
-            Vector3 aimPoint = cam.transform.position + cam.transform.forward * 28f;
-            if (Physics.Raycast(cam.transform.position, cam.transform.forward, out RaycastHit hit, 55f, ~0, QueryTriggerInteraction.Ignore))
+            Vector3 aimDir = VR.WebVrStereoController.GetAimDirection(cam.transform);
+            Vector3 aimPoint = cam.transform.position + aimDir * 28f;
+            if (Physics.Raycast(cam.transform.position, aimDir, out RaycastHit hit, 55f, ~0, QueryTriggerInteraction.Ignore))
             {
                 if (hit.distance > 2.2f)
                     aimPoint = hit.point;

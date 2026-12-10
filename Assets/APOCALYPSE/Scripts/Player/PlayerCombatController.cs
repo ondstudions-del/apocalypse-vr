@@ -39,23 +39,36 @@ namespace Apocalypse.Player
             var aimOrigin = look != null ? look.AimOrigin : transform;
             bool vrGazeFire = WebVrStereoController.ShouldGazeAutoFire(aimOrigin, hitMask);
 
+            bool btFireHeld =
+                UnityEngine.Input.GetKey(KeyCode.JoystickButton0) ||
+                UnityEngine.Input.GetKey(KeyCode.JoystickButton1);
+            bool btFireDown =
+                UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton0) ||
+                UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton1);
+            bool btReload =
+                UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton2) ||
+                UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton3);
+
             bool fire =
                 (mouse != null && mouse.leftButton.isPressed) ||
-                (pad != null && (pad.rightTrigger.isPressed || pad.buttonSouth.isPressed)) ||
+                (pad != null && (pad.rightTrigger.isPressed || pad.buttonSouth.isPressed || pad.buttonEast.isPressed)) ||
+                btFireHeld ||
                 touchHeld ||
                 vrTapFire ||
                 vrGazeFire;
 
             bool fireDown =
                 (mouse != null && mouse.leftButton.wasPressedThisFrame) ||
-                (pad != null && (pad.rightTrigger.wasPressedThisFrame || pad.buttonSouth.wasPressedThisFrame)) ||
+                (pad != null && (pad.rightTrigger.wasPressedThisFrame || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame)) ||
+                btFireDown ||
                 touchDown ||
                 vrTapFire ||
                 vrGazeFire;
 
             bool reload =
                 (kb != null && kb.rKey.wasPressedThisFrame) ||
-                (pad != null && pad.buttonWest.wasPressedThisFrame);
+                (pad != null && pad.buttonWest.wasPressedThisFrame) ||
+                btReload;
 
             bool pause =
                 (kb != null && (kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame)) ||
@@ -84,7 +97,8 @@ namespace Apocalypse.Player
         private void TryFire(WeaponBase weapon)
         {
             var origin = look != null ? look.AimOrigin : transform;
-            if (weapon.TryFire(origin.position, origin.forward, hitMask, out bool hit))
+            Vector3 aimDir = WebVrStereoController.GetAimDirection(origin);
+            if (weapon.TryFire(origin.position, aimDir, hitMask, out bool hit))
             {
                 GameManager.Instance?.RegisterShotFired();
                 if (hit) GameManager.Instance?.RegisterShotHit();
