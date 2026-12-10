@@ -19,6 +19,7 @@ namespace Apocalypse.EditorTools
         private const string IconPath = "Assets/APOCALYPSE/Art/UI/AppIcon_ApocalypseVR.png";
         private const string IconBgPath = "Assets/APOCALYPSE/Art/UI/AppIcon_ApocalypseVR_Bg.png";
         private const string IconFgPath = "Assets/APOCALYPSE/Art/UI/AppIcon_ApocalypseVR_Fg.png";
+        private const string SplashLogoPath = "Assets/APOCALYPSE/Art/UI/Splash_OoodaaaStudions.png";
 
         [MenuItem("APOCALYPSE/Configure Custom Audio & App Icon")]
         public static void ConfigureAll()
@@ -30,6 +31,7 @@ namespace Apocalypse.EditorTools
             ConfigureAudio(NextWavePath, forceMono: false, quality: 0.55f, streamingMobile: false);
 
             ConfigureAppIcons();
+            ConfigureNativeSplashScreen();
 
             AssetDatabase.SaveAssets();
             Debug.Log("[APOCALYPSE] CustomAudio + Android Adaptive/Round/Legacy Icons (ZERO Unity logo) configured.");
@@ -110,6 +112,32 @@ namespace Apocalypse.EditorTools
                 for (int i = 0; i < arr.Length; i++) arr[i] = iconTex;
                 PlayerSettings.SetIcons(NamedBuildTarget.iOS, arr, IconKind.Application);
             }
+        }
+
+        private static void ConfigureNativeSplashScreen()
+        {
+            var ti = AssetImporter.GetAtPath(SplashLogoPath) as TextureImporter;
+            if (ti != null)
+            {
+                ti.textureType = TextureImporterType.Sprite;
+                ti.spriteImportMode = SpriteImportMode.Single;
+                ti.sRGBTexture = true;
+                ti.alphaIsTransparency = true;
+                ti.mipmapEnabled = false;
+                ti.maxTextureSize = 1024;
+                ti.SaveAndReimport();
+            }
+
+            var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(SplashLogoPath);
+            if (sprite == null) return;
+
+            PlayerSettings.SplashScreen.show = true;
+            PlayerSettings.SplashScreen.backgroundColor = new Color(0.02f, 0.02f, 0.03f, 1f);
+            PlayerSettings.SplashScreen.drawMode = PlayerSettings.SplashScreen.DrawMode.AllSequential;
+            PlayerSettings.SplashScreen.logos = new[]
+            {
+                PlayerSettings.SplashScreenLogo.Create(2.6f, sprite)
+            };
         }
     }
 }
