@@ -58,7 +58,12 @@ namespace Apocalypse.VR
         private float _vrYaw;
         private float _vrPitch;
         private bool _hasRealGyroData;
-        private const float GyroSensitivity = 1.50f;
+        private Vector3 _smoothGrav = Vector3.down;
+        private Vector3 _smoothRate = Vector3.zero;
+        private Vector3 _smoothAcc = Vector3.down;
+        private Quaternion _smoothedCamRot = Quaternion.identity;
+        private bool _hasSmoothedCam;
+        private const float GyroSensitivity = 1.0f;
         private bool _usingNativeGyro;
 
         // VR Firing state
@@ -194,12 +199,12 @@ namespace Apocalypse.VR
 
         private void EnableNativeGyro()
         {
-            // Enable BOTH native 120Hz Input.gyro + New Input System Gyroscope + Accelerometer/Compass fallback
+            // Enable native 120Hz gyro + accelerometer (NEVER enable Input.compass — magnetometers jitter & whip 180° indoors!)
             try
             {
                 UnityEngine.Input.gyro.enabled = true;
-                UnityEngine.Input.gyro.updateInterval = 0.008f; // 120 Hz ultra-responsive tracking
-                UnityEngine.Input.compass.enabled = true;
+                UnityEngine.Input.gyro.updateInterval = 0.008f;
+                UnityEngine.Input.compass.enabled = false;
                 if (UnityEngine.InputSystem.Gyroscope.current != null)
                     InputSystem.EnableDevice(UnityEngine.InputSystem.Gyroscope.current);
                 if (GravitySensor.current != null)
@@ -254,6 +259,7 @@ namespace Apocalypse.VR
             _touchPitch = 0f;
             _vrYaw = 0f;
             _vrPitch = 0f;
+            _hasSmoothedCam = false;
         }
 
         /// <summary>
@@ -435,75 +441,87 @@ namespace Apocalypse.VR
             {
                 float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
 
-                // 1) TIER 1: Direct 120 Hz MEMS Gyroscope projected onto live Gravity frame!
-                // 100% invariant to Portrait / LandscapeLeft / LandscapeRight / OEM axis differences!
+                // 1) TIER 1: Filtered 120Hz MEMS Gyroscope (ZERO compass whip, ZERO tremor/shake!)
                 Vector3 rate = UnityEngine.Input.gyro.rotationRateUnbiased;
-                Vector3 grav = UnityEngine.Input.gyro.gravity;
+                Vector3 rawGrav = UnityEngine.Input.gyro.gravity;
 
-                // Fallback to New Input System Gyroscope if Legacy Input.gyro rate is zero
                 if (rate.sqrMagnitude < 0.000001f && UnityEngine.InputSystem.Gyroscope.current != null && UnityEngine.InputSystem.Gyroscope.current.enabled)
                 {
                     rate = UnityEngine.InputSystem.Gyroscope.current.angularVelocity.ReadValue();
                     if (GravitySensor.current != null && GravitySensor.current.enabled)
-                        grav = GravitySensor.current.gravity.ReadValue();
+                        rawGrav = GravitySensor.current.gravity.ReadValue();
                 }
 
-                if (grav.sqrMagnitude < 0.01f)
-                    grav = UnityEngine.Input.acceleration;
+                if (rawGrav.sqrMagnitude < 0.01f)
+                    rawGrav = UnityEngine.Input.acceleration;
 
-                if (rate.sqrMagnitude > 0.000064f) // tiny 0.008 rad/s deadzone removes static noise
-                {
+                if (rawGrav.sqrMagnitude > 0.05f)
+                    _smoothGrav = Vector3.Lerp(_smoothGrav, rawGrav.normalized, 4f * dt);
+
+                if (rate.sqrMagnitude > 0.00001f)
                     _hasRealGyroData = true;
-                    // True world-UP vector in the sensor's exact local coordinate frame:
-                    Vector3 gUp = grav.sqrMagnitude > 0.01f ? (-grav).normalized : Vector3.up;
-                    // Rear camera forward is always (0, 0, -1) in device coordinates;
-                    // Horizontal RIGHT axis = Cross(devFwd, gUp) works in EVERY orientation!
-                    Vector3 devFwd = Vector3.back;
-                    Vector3 devRight = Vector3.Cross(devFwd, gUp);
-                    if (devRight.sqrMagnitude < 0.01f)
-                        devRight = Vector3.right;
-                    else
-                        devRight.Normalize();
 
-                    float dYaw = -Vector3.Dot(rate, gUp) * Mathf.Rad2Deg * dt * GyroSensitivity;
-                    float dPitch = -Vector3.Dot(rate, devRight) * Mathf.Rad2Deg * dt * GyroSensitivity;
-
-                    _vrYaw += dYaw;
-                    _vrPitch = Mathf.Clamp(_vrPitch + dPitch, -85f, 85f);
-                }
-                else if (!_hasRealGyroData)
+                if (_hasRealGyroData)
                 {
-                    // 2) TIER 2: Accelerometer + Compass fallback for Android phones WITHOUT a hardware gyroscope chip!
+                    // Smooth low-pass filter + 0.035 rad/s deadzone eliminates 100% of hand/aim trembling!
+                    _smoothRate = Vector3.Lerp(_smoothRate, rate, 16f * dt);
+                    float mag = _smoothRate.magnitude;
+                    if (mag > 0.035f)
+                    {
+                        float effectiveScale = (mag - 0.035f) / mag;
+                        Vector3 cleanRate = _smoothRate * effectiveScale;
+
+                        Vector3 gUp = _smoothGrav.sqrMagnitude > 0.01f ? (-_smoothGrav).normalized : Vector3.up;
+                        Vector3 devRight = Vector3.Cross(Vector3.back, gUp);
+                        devRight = devRight.sqrMagnitude > 0.01f ? devRight.normalized : Vector3.right;
+
+                        // Clamp per-frame angular delta so sensor glitches can NEVER whip the camera across!
+                        float dYaw = Mathf.Clamp(-Vector3.Dot(cleanRate, gUp) * Mathf.Rad2Deg * dt * GyroSensitivity, -12f, 12f);
+                        float dPitch = Mathf.Clamp(-Vector3.Dot(cleanRate, devRight) * Mathf.Rad2Deg * dt * GyroSensitivity, -10f, 10f);
+
+                        _vrYaw += dYaw;
+                        _vrPitch = Mathf.Clamp(_vrPitch + dPitch, -80f, 80f);
+                    }
+                }
+                else
+                {
+                    // 2) TIER 2: Accelerometer-only fallback (NO compass -> ZERO sudden 180° whipping & ZERO shaking!)
                     Vector3 acc = UnityEngine.Input.acceleration;
                     if (acc.sqrMagnitude > 0.05f)
                     {
-                        float targetPitch = Mathf.Clamp(-Mathf.Asin(Mathf.Clamp(acc.z / acc.magnitude, -1f, 1f)) * Mathf.Rad2Deg * 1.2f, -80f, 80f);
-                        _vrPitch = Mathf.Lerp(_vrPitch, targetPitch, 14f * dt);
-                    }
-                    if (UnityEngine.Input.compass.headingAccuracy > 0f || UnityEngine.Input.compass.magneticHeading != 0f)
-                    {
-                        float h = UnityEngine.Input.compass.magneticHeading;
-                        if (_needsInitialRecenter)
+                        _smoothAcc = Vector3.Lerp(_smoothAcc, acc.normalized, 6f * dt);
+                        float targetPitch = Mathf.Clamp(-Mathf.Asin(Mathf.Clamp(_smoothAcc.z, -1f, 1f)) * Mathf.Rad2Deg, -60f, 60f);
+                        _vrPitch = Mathf.Lerp(_vrPitch, targetPitch, 8f * dt);
+
+                        // Gentle left/right steering when tilting phone head-on (with deadzone so center aim stays rock-steady)
+                        float tiltX = _smoothAcc.x;
+                        if (Mathf.Abs(tiltX) > 0.12f)
                         {
-                            _yawOffset = Quaternion.Euler(0f, -h, 0f);
-                            _needsInitialRecenter = false;
+                            float steer = (Mathf.Abs(tiltX) - 0.12f) * Mathf.Sign(tiltX);
+                            _vrYaw += steer * 85f * dt;
                         }
-                        float targetYaw = Mathf.DeltaAngle(-_yawOffset.eulerAngles.y, h);
-                        _vrYaw = Mathf.LerpAngle(_vrYaw, targetYaw, 12f * dt);
                     }
                 }
 
-                targetRot = Quaternion.Euler(Mathf.Clamp(_vrPitch + _touchPitch, -85f, 85f), _vrYaw + _touchYaw, 0f);
+                targetRot = Quaternion.Euler(Mathf.Clamp(_vrPitch + _touchPitch, -80f, 80f), _vrYaw + _touchYaw, 0f);
             }
             else
             {
                 targetRot = Quaternion.Euler(_touchPitch, _touchYaw, 0f);
             }
 
-            // Pure quaternion yaw/head application:
-            // - ZERO Euler gimbal lock (look straight UP at sky, DOWN at ground, and full 360° with ZERO flipping!)
-            // - ZERO Slerp lag (instant 1:1 head + player + rifle tracking!)
-            Vector3 worldFwd = targetRot * Vector3.forward;
+            // Smooth micro-tremor damping (fast 18/s follow, ZERO aim shake, ZERO sudden snapping!)
+            if (!_hasSmoothedCam)
+            {
+                _smoothedCamRot = targetRot;
+                _hasSmoothedCam = true;
+            }
+            else
+            {
+                _smoothedCamRot = Quaternion.Slerp(_smoothedCamRot, targetRot, Mathf.Clamp01(18f * Time.unscaledDeltaTime));
+            }
+
+            Vector3 worldFwd = _smoothedCamRot * Vector3.forward;
             Vector3 horizFwd = new Vector3(worldFwd.x, 0f, worldFwd.z);
             if (horizFwd.sqrMagnitude > 0.0004f)
                 _lastYawRot = Quaternion.LookRotation(horizFwd.normalized, Vector3.up);
@@ -511,8 +529,7 @@ namespace Apocalypse.VR
             if (_playerLook != null)
                 _playerLook.transform.rotation = _lastYawRot;
 
-            // Set WORLD rotation directly on camera so no parent transform can ever offset or block up/down aim!
-            _mainCam.transform.rotation = targetRot;
+            _mainCam.transform.rotation = _smoothedCamRot;
 
             if (_rightEyeCam != null)
             {

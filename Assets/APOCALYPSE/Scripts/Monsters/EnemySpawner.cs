@@ -87,22 +87,19 @@ namespace Apocalypse.Monsters
 
         private Vector3 ResolveSpawnPosition()
         {
-            // STRICTLY spawn ONLY in FRONT and SIDES (-74 deg to +74 deg of camera/player forward, NEVER behind!)
+            // STRICTLY spawn zombies ONLY IN FRONT along the city avenue (+Z, -36° to +36°, NEVER behind or flanking!)
             var cam = Camera.main;
             Vector3 center = playerAnchor != null ? playerAnchor.position : (cam != null ? cam.transform.position : Vector3.zero);
             center.y = 0f;
 
-            Vector3 forward = cam != null ? cam.transform.forward : (playerAnchor != null ? playerAnchor.forward : Vector3.forward);
-            forward.y = 0f;
-            if (forward.sqrMagnitude < 0.001f) forward = Vector3.forward;
-            forward.Normalize();
+            // Always use fixed world front (+Z avenue) so zombies NEVER spawn behind you even if you glance sideways!
+            Vector3 forward = Vector3.forward;
 
-            // Pick a clear position deeper in the fog that is NOT inside any solid car/barricade/building
-            Vector3 fallback = center + forward * Mathf.Max(16f, minSpawnDistance) + Vector3.up * 0.02f;
-            for (int attempt = 0; attempt < 12; attempt++)
+            Vector3 fallback = center + forward * Mathf.Max(18f, minSpawnDistance) + Vector3.up * 0.02f;
+            for (int attempt = 0; attempt < 14; attempt++)
             {
-                float angle = Random.Range(-70f, 70f);
-                float dist = Random.Range(Mathf.Max(16f, minSpawnDistance), Mathf.Max(28f, maxSpawnDistance));
+                float angle = Random.Range(-36f, 36f);
+                float dist = Random.Range(Mathf.Max(18f, minSpawnDistance), Mathf.Max(32f, maxSpawnDistance));
                 Vector3 offset = Quaternion.Euler(0f, angle, 0f) * forward * dist;
                 Vector3 candidate = center + offset + Vector3.up * 0.02f;
 
