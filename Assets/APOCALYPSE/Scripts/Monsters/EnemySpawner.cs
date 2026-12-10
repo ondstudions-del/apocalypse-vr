@@ -87,18 +87,18 @@ namespace Apocalypse.Monsters
 
         private Vector3 ResolveSpawnPosition()
         {
-            // STRICTLY spawn zombies ONLY IN FRONT along the city avenue (+Z, -36° to +36°, NEVER behind or flanking!)
+            // STRICTLY spawn ALL zombies straight IN FRONT along the central avenue (+Z, -18° to +18°, ZERO side/back flanks!)
             var cam = Camera.main;
             Vector3 center = playerAnchor != null ? playerAnchor.position : (cam != null ? cam.transform.position : Vector3.zero);
             center.y = 0f;
 
-            // Always use fixed world front (+Z avenue) so zombies NEVER spawn behind you even if you glance sideways!
+            // Always use fixed world front (+Z avenue) so zombies NEVER spawn behind or on the sides!
             Vector3 forward = Vector3.forward;
 
             Vector3 fallback = center + forward * Mathf.Max(18f, minSpawnDistance) + Vector3.up * 0.02f;
-            for (int attempt = 0; attempt < 14; attempt++)
+            for (int attempt = 0; attempt < 16; attempt++)
             {
-                float angle = Random.Range(-36f, 36f);
+                float angle = Random.Range(-18f, 18f);
                 float dist = Random.Range(Mathf.Max(18f, minSpawnDistance), Mathf.Max(32f, maxSpawnDistance));
                 Vector3 offset = Quaternion.Euler(0f, angle, 0f) * forward * dist;
                 Vector3 candidate = center + offset + Vector3.up * 0.02f;
