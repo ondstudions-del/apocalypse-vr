@@ -34,12 +34,21 @@ namespace Apocalypse.UI
             BuildIntroUi();
         }
 
+        private int _warmupFrames;
+
         private void Update()
         {
-            _elapsed += Time.unscaledDeltaTime;
+            // Skip initial Android boot/load frame spikes so the intro is ALWAYS seen in full!
+            if (_warmupFrames < 3)
+            {
+                _warmupFrames++;
+                return;
+            }
 
-            // Allow tap/key to skip after 0.8s
-            if (_elapsed > 0.8f)
+            _elapsed += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+
+            // Allow tap/key to skip after 1.0s
+            if (_elapsed > 1.0f)
             {
                 var touch = UnityEngine.InputSystem.Touchscreen.current;
                 var kb = UnityEngine.InputSystem.Keyboard.current;
@@ -93,8 +102,8 @@ namespace Apocalypse.UI
                 var rt = _canvas.GetComponent<RectTransform>();
                 rt.sizeDelta = new Vector2(1280f, 720f);
                 bool circular = vr.IsCircularShape;
-                float dist = circular ? 0.44f : 0.41f;
-                float scale = circular ? 0.00028f : 0.00039f;
+                float dist = circular ? 1.65f : 1.50f;
+                float scale = circular ? 0.00105f : 0.00135f;
                 rt.localScale = Vector3.one * scale;
                 rt.position = cam.transform.position + cam.transform.forward * dist;
                 rt.rotation = cam.transform.rotation;

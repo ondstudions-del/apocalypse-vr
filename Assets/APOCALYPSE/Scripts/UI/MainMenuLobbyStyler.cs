@@ -5,8 +5,11 @@ using UnityEngine.UI;
 namespace Apocalypse.UI
 {
     /// <summary>
-    /// Upgrades the MainMenu Lobby & Credits panel at runtime into a sleek AAA tactical dark-glass
-    /// horror card with crimson accents, clean spacing, and upgraded OOODAAA-STUDIONS credits.
+    /// Tasteful, atmospheric post-apocalyptic Lobby & Credits styling:
+    /// - Blends seamlessly with the warm dusty sunset city backdrop (soft translucent smoky-umber frame,
+    ///   warm ember-amber accent hairlines, generous breathing room, zero cramped black box!).
+    /// - Permanently removes the overlapping ControllerHintUI Bluetooth banner.
+    /// - Upgrades the Credits panel with full OOODAAA-STUDIONS credits.
     /// </summary>
     public class MainMenuLobbyStyler : MonoBehaviour
     {
@@ -42,13 +45,20 @@ namespace Apocalypse.UI
             if (!string.Equals(sceneName, "MainMenu", System.StringComparison.OrdinalIgnoreCase))
                 return;
 
+            // 1) Permanently disable ControllerHintUI so the Bluetooth box NEVER overlaps menu buttons!
+            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            {
+                if (mb != null && mb.GetType().Name == "ControllerHintUI")
+                    mb.gameObject.SetActive(false);
+            }
+
             var menuCtrl = FindAnyObjectByType<MainMenuController>();
             if (menuCtrl == null) return;
 
             var canvas = menuCtrl.GetComponentInParent<Canvas>();
             if (canvas == null) return;
 
-            // 1) Add a sleek dark-glass lobby card behind the title & buttons so everything pops cleanly!
+            // 2) Wide, soft atmospheric smoky-umber backdrop that harmonizes with the dusty sunset ruins
             if (canvas.transform.Find("LobbyGlassCard") == null)
             {
                 var card = new GameObject("LobbyGlassCard");
@@ -57,34 +67,34 @@ namespace Apocalypse.UI
                 var crt = card.AddComponent<RectTransform>();
                 crt.anchorMin = new Vector2(0.5f, 0.5f);
                 crt.anchorMax = new Vector2(0.5f, 0.5f);
-                crt.anchoredPosition = new Vector2(0f, -4f);
-                crt.sizeDelta = new Vector2(460f, 520f);
+                crt.anchoredPosition = new Vector2(0f, -18f);
+                crt.sizeDelta = new Vector2(600f, 590f);
                 var cimg = card.AddComponent<Image>();
-                cimg.color = new Color(0.04f, 0.04f, 0.06f, 0.84f);
+                cimg.color = new Color(0.09f, 0.07f, 0.06f, 0.54f);
                 cimg.raycastTarget = false;
 
-                // Top crimson neon edge
+                // Subtle warm ember-amber top hairline
                 var topBar = new GameObject("TopAccent");
                 topBar.transform.SetParent(card.transform, false);
                 var trt = topBar.AddComponent<RectTransform>();
-                trt.anchorMin = new Vector2(0f, 1f);
-                trt.anchorMax = new Vector2(1f, 1f);
+                trt.anchorMin = new Vector2(0.08f, 1f);
+                trt.anchorMax = new Vector2(0.92f, 1f);
                 trt.pivot = new Vector2(0.5f, 1f);
-                trt.sizeDelta = new Vector2(0f, 6f);
-                topBar.AddComponent<Image>().color = new Color(0.90f, 0.14f, 0.12f, 1f);
+                trt.sizeDelta = new Vector2(0f, 3f);
+                topBar.AddComponent<Image>().color = new Color(0.86f, 0.36f, 0.18f, 0.85f);
 
-                // Bottom subtle crimson edge
+                // Subtle warm ember bottom hairline
                 var botBar = new GameObject("BotAccent");
                 botBar.transform.SetParent(card.transform, false);
                 var brt = botBar.AddComponent<RectTransform>();
-                brt.anchorMin = new Vector2(0f, 0f);
-                brt.anchorMax = new Vector2(1f, 0f);
+                brt.anchorMin = new Vector2(0.18f, 0f);
+                brt.anchorMax = new Vector2(0.82f, 0f);
                 brt.pivot = new Vector2(0.5f, 0f);
-                brt.sizeDelta = new Vector2(0f, 3f);
-                botBar.AddComponent<Image>().color = new Color(0.90f, 0.14f, 0.12f, 0.55f);
+                brt.sizeDelta = new Vector2(0f, 2f);
+                botBar.AddComponent<Image>().color = new Color(0.86f, 0.36f, 0.18f, 0.45f);
             }
 
-            // 2) Style every button & upgrade subtitle / credits text cleanly
+            // 3) Harmonized warm-charcoal & ember buttons
             foreach (var btn in canvas.GetComponentsInChildren<Button>(true))
             {
                 var img = btn.GetComponent<Image>();
@@ -94,14 +104,14 @@ namespace Apocalypse.UI
                 string t = (lbl.text ?? "").Trim().ToUpperInvariant();
                 if (t == "JUGAR")
                 {
-                    img.color = new Color(0.80f, 0.12f, 0.10f, 0.98f);
-                    lbl.color = Color.white;
+                    img.color = new Color(0.76f, 0.18f, 0.12f, 0.92f);
+                    lbl.color = new Color(1f, 0.96f, 0.92f, 1f);
                     lbl.fontStyle = FontStyle.Bold;
                 }
                 else if (t == "MAPA" || t == "DIFICULTAD" || t == "ESTADÍSTICAS" || t == "ESTADISTICAS" || t == "CRÉDITOS" || t == "CREDITOS")
                 {
-                    img.color = new Color(0.11f, 0.12f, 0.16f, 0.94f);
-                    lbl.color = new Color(0.94f, 0.92f, 0.88f, 1f);
+                    img.color = new Color(0.14f, 0.11f, 0.10f, 0.78f);
+                    lbl.color = new Color(0.94f, 0.89f, 0.82f, 1f);
                     lbl.fontStyle = FontStyle.Bold;
                 }
             }
@@ -112,10 +122,10 @@ namespace Apocalypse.UI
                 if (txt.text.Contains("DESARROLLADO POR OND-S"))
                 {
                     txt.text = "OOODAAA-STUDIONS  ·  OND-S";
-                    txt.color = new Color(0.86f, 0.83f, 0.78f, 0.95f);
+                    txt.color = new Color(0.90f, 0.76f, 0.62f, 0.95f);
                     txt.fontStyle = FontStyle.Bold;
                 }
-                else if (txt.text.Contains("Bluetooth"))
+                else if (txt.text.Contains("Bluetooth") || txt.text.Contains("Cardboard"))
                 {
                     txt.transform.parent.gameObject.SetActive(false);
                 }
@@ -126,14 +136,14 @@ namespace Apocalypse.UI
                         txt.supportRichText = true;
                         txt.alignment = TextAnchor.MiddleCenter;
                         txt.fontSize = 18;
-                        txt.color = new Color(0.95f, 0.93f, 0.90f, 1f);
+                        txt.color = new Color(0.95f, 0.92f, 0.88f, 1f);
                         txt.text =
-                            "<color=#FF3B30><b>APOCALYPSE VR</b></color>\n\n" +
+                            "<color=#E85D3F><b>APOCALYPSE VR</b></color>\n\n" +
                             "<b>ESTUDIO DE DESARROLLO</b>\nOOODAAA-STUDIONS (OND-S)\n\n" +
                             "<b>DIRECCIÓN, DISEÑO Y PROGRAMACIÓN</b>\nOOODAAA-STUDIONS\n\n" +
                             "<b>TECNOLOGÍA VR & MULTIPLATAFORMA</b>\nAndroid VR Estereoscópico (Normal & Circular)\nWebGL · Transmisión QR en Tiempo Real\n\n" +
                             "<b>AUDIO Y AMBIENTACIÓN</b>\nBanda Sonora Original de Terror & Audio 3D\n\n" +
-                            "<color=#AAA>© 2026 OOODAAA-STUDIONS · Todos los derechos reservados</color>";
+                            "<color=#C9B8A6>© 2026 OOODAAA-STUDIONS · Todos los derechos reservados</color>";
                     }
                 }
             }

@@ -19,9 +19,8 @@ namespace Apocalypse.GameInput
 
         private void OnEnable()
         {
-            GameEvents.ControllerConnected += OnConnected;
-            GameEvents.ControllerDisconnected += OnDisconnected;
-            Refresh(immediate: true);
+            if (panel != null) panel.SetActive(false);
+            gameObject.SetActive(false);
         }
 
         private void OnDisable()
