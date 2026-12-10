@@ -136,7 +136,8 @@ namespace Apocalypse.EditorTools
             PlayerSettings.SplashScreen.drawMode = PlayerSettings.SplashScreen.DrawMode.AllSequential;
             PlayerSettings.SplashScreen.logos = new[]
             {
-                PlayerSettings.SplashScreenLogo.Create(2.6f, sprite)
+                PlayerSettings.SplashScreenLogo.Create(2.5f, sprite),
+                PlayerSettings.SplashScreenLogo.CreateWithUnityLogo()
             };
         }
     }

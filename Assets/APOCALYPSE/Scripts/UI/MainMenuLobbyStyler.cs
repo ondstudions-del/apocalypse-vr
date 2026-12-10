@@ -45,7 +45,7 @@ namespace Apocalypse.UI
             foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
             {
                 if (mb != null && mb.GetType().Name == "ControllerHintUI")
-                    mb.gameObject.SetActive(false);
+                    mb.enabled = false;
             }
 
             var menuCtrl = FindAnyObjectByType<MainMenuController>();
@@ -58,7 +58,11 @@ namespace Apocalypse.UI
                 if (txt.text == null) continue;
                 if (txt.text.Contains("Bluetooth") || txt.text.Contains("Cardboard"))
                 {
-                    txt.transform.parent.gameObject.SetActive(false);
+                    if (txt.transform.parent != null && txt.transform.parent != canvas.transform &&
+                        txt.transform.parent.GetComponent<Canvas>() == null)
+                        txt.transform.parent.gameObject.SetActive(false);
+                    else
+                        txt.gameObject.SetActive(false);
                 }
                 else if (txt.transform.parent != null && txt.transform.parent.name.ToLowerInvariant().Contains("credit"))
                 {

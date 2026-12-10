@@ -107,7 +107,7 @@ namespace Apocalypse.UI
             foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
             {
                 if (mb != null && mb.GetType().Name == "ControllerHintUI")
-                    mb.gameObject.SetActive(false);
+                    mb.enabled = false;
             }
 
             foreach (var hud in FindObjectsByType<HudController>(FindObjectsSortMode.None))

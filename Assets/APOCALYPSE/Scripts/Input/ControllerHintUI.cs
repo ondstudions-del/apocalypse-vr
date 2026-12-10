@@ -19,8 +19,9 @@ namespace Apocalypse.GameInput
 
         private void OnEnable()
         {
-            if (panel != null) panel.SetActive(false);
-            gameObject.SetActive(false);
+            if (panel != null && panel != gameObject) panel.SetActive(false);
+            if (hintText != null && hintText.gameObject != gameObject) hintText.gameObject.SetActive(false);
+            enabled = false;
         }
 
         private void OnDisable()
