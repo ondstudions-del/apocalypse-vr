@@ -49,12 +49,22 @@ namespace Apocalypse.Waves
 
         private void Start()
         {
-            // 5-second preparation countdown before Wave 1 starts!
+            // 5-second preparation countdown before Wave 1 starts — ZERO zombies allowed until countdown reaches 0!
+            ClearAnyExistingZombies();
+            if (spawner != null) spawner.enabled = false;
             _inInitialCountdown = true;
             _initialCountdownRemaining = 5f;
             _lastAnnouncedSecond = -1;
             CurrentWave = 0;
             WaveInProgress = false;
+        }
+
+        private static void ClearAnyExistingZombies()
+        {
+            foreach (var z in FindObjectsByType<EnemyBase>(FindObjectsSortMode.None))
+            {
+                if (z != null) Destroy(z.gameObject);
+            }
         }
 
         private void OnEnable()
@@ -106,6 +116,7 @@ namespace Apocalypse.Waves
                 if (_initialCountdownRemaining <= 0f)
                 {
                     _inInitialCountdown = false;
+                    if (spawner != null) spawner.enabled = true;
                     BeginWave(1);
                 }
                 return;

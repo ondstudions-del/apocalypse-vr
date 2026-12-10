@@ -145,15 +145,9 @@ namespace Apocalypse.UI
 
         private void UpdateControllerWarning()
         {
-            bool hasPad = UnityEngine.InputSystem.Gamepad.current != null;
-            if (controllerWarning != null)
-            {
-#if UNITY_ANDROID || UNITY_IOS
-                controllerWarning.SetActive(!hasPad);
-#else
+            // Permanently hidden: VR uses gaze/tap/gyro cleanly and this box overlapped menu buttons
+            if (controllerWarning != null && controllerWarning.activeSelf)
                 controllerWarning.SetActive(false);
-#endif
-            }
         }
     }
 }
